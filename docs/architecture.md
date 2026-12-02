@@ -1,4 +1,4 @@
-# 에이전트 아키텍처 — 빌리빌리 서브 슈퍼바이저 (수직 구조, 에이전트 6개)
+# 에이전트 아키텍처 — 빌리빌리 서브 슈퍼바이저 (수직 구조, 에이전트 6개 + 사람 승인 + 영상 해부)
 
 > 기획안(Figma) 12장 「에이전트 6개 구조도」와 13장 「데이터베이스 설계」를 빌리빌리 파트에 맞춰 구현한 Proof of Concept.
 > 담당: 곽우화 (빌리빌리 파트 전체)
@@ -9,7 +9,7 @@
 
 | | 수직 (선택) | 수평 |
 |---|---|---|
-| 모양 | 슈퍼바이저 1 → 에이전트 6. 에이전트끼리 직접 대화하지 않음 | 에이전트끼리 대등하게 메시지를 주고받음 |
+| 모양 | 슈퍼바이저 1 → 에이전트 6 + 사람 승인. 에이전트끼리 직접 대화하지 않음 | 에이전트끼리 대등하게 메시지를 주고받음 |
 | 순서 | 1 수집 → 2 정규화 → 3 점수화 → 4 분석 → 5 기획안 순서가 분명 → 한 곳에서 통제 | 순서를 에이전트끼리 합의해야 해 흔들림 |
 | 안전장치 | 슈퍼바이저 단계에서 코드로 강제 (아래 4절) | 지킬 지점이 여러 에이전트에 흩어짐 |
 | 데이터 전달 | 공유 작업 공간(Workspace) 하나. 원본 데이터는 대화에 넣지 않고 요약만 전달 | 대화가 에이전트 사이를 오가며 길어짐 |
@@ -23,9 +23,14 @@ flowchart TD
     S -->|delegate| A2[2 정규화 normalizer<br/>코드 + LLM]
     S -->|delegate| A3[3 점수화 scorer<br/>코드만]
     S -->|delegate| A4[4 분석 analyst<br/>LLM]
-    S -->|delegate| A5[5 기획안 planner<br/>작성 LLM → 규칙 검사 코드 → 검토 LLM]
+    S -->|delegate| A5[5 기획안 planner<br/>资料 LLM → 작성 LLM ⇄ 硬标准 코드 ⇄ 评审 LLM<br/>LangGraph]
     S -->|delegate| A6[6 성과 기록 performance<br/>LLM + 보정 코드]
-    A1 & A2 & A3 & A4 & A5 & A6 -.읽기/쓰기.-> WS[(공유 작업 공간)]
+    S -->|delegate 2회| A7[7 사람 승인 human_review<br/>코드만 · LLM 없음]
+    S -->|delegate · 켰을 때| A8[8 영상 해부 dissector<br/>실시간 수집 코드 + 해부·手册 LLM]
+    A8 <-->|검색·영상 페이지| ALIVE[Aside 브라우저 실시간]
+    A7 <-->|요청 / 사람의 답| N8N[n8n 양식<br/>주제 확인 · 기획안 승인]
+    HUMAN((사람)) --> N8N
+    A1 & A2 & A3 & A4 & A5 & A6 & A7 & A8 -.읽기/쓰기.-> WS[(공유 작업 공간)]
     ASIDE[Aside 브라우저 CSV] --> A1
     API[빌리빌리 공개 API] -.대체.-> A1
     WS --> DB[(팀 공용 Supabase<br/>13장 테이블)]
@@ -40,19 +45,109 @@ flowchart TD
 | 2 정규화 | `w2_normalizer.py` | `w2_normalizer.md` | 사전에 없는 게임 이름을 별칭 후보로 제안 | (먼저 실행) 중복 제거·제목+화제 태그로 game_id 부여 / `list_unmatched_titles`, `resolve_game` | videos, game_aliases |
 | 3 점수화 | `w3_scorer.py` | — (LLM 없음) | — | Score_bili = 수요 + 아웃라이어 + 신선도 − 경쟁도, Aside 공식 활동 가산 | topic_scores |
 | 4 분석 | `w4_analyst.py` | `w4_analyst.md` | 08장 기능 해석: 이벤트 레이더·핫키워드 선행 신호·반응률·길이·제목 진단·해외 트렌드 카드, 주장마다 근거 | `get_event_signals`, `get_hot_keyword_signals`, `get_engagement_ranking`, `get_duration_type_distribution`, `get_title_benchmark`, `diagnose_title`, `get_top_titles`, `lookup_evidence` | analyses |
-| 5 기획안 | `w5_planner.py` | `w5_plan_writer.md`, `w5_plan_reviewer.md` | 작성: 훅 3종·구간 스크립트·제목 3개·썸네일·저작권(간체 중국어) / 검토: 독립 의미 검토 | `get_plan_context`, `lookup_evidence` / `run_rule_checks`(plan_rules), 실패 시 1회 수정 루프 | plans |
+| 5 기획안 | `w5_researcher.py`, `w5_planner.py`, `w5_evaluator.py`, `plan_graph.py` | `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md`, `w5_researcher.md` | 작성: plan-v2(내용·사실 출처, 간체 중국어) / 승인 뒤 分镜 / 评审: 7개 항목 1–5점 | `get_plan_context`, `lookup_evidence` / 硬标准(`plan_standards`), 부분 수정 합치기, 반복·한도(2-3) | plans |
 | 6 성과 기록 | `w6_performance.py` | `w6_performance.md` | 기획안 대비 성과 해석, 다음 행동 제안 | `list_uploads`, `get_checkpoints`, `propose_weights`(8개 이상, 적용은 사람) | uploads, performance, score_weights |
 
+| 7 사람 승인 | `w7_human_review.py` | — (LLM 없음) | — | n8n 에 승인 요청, 사람의 답 읽기·검증, 의견을 붙여 5 기획안 재작성(최대 2회) | (아직 없음, 2-1 참고) |
+| 8 영상 해부 | `w8_dissector.py` | `w8_dissector.md`, `w8_playbook.md` | 영상별 구조 해부, 手册 결론 | Aside 검색·거르기·상세(`aside_live`, `live_crawl`), 자막 원문 대조, 手册 숫자·근거 확인(`playbook`) | (아직 없음, 2-2 참고) |
+
+### 2-1. 7 사람 승인 (human in the loop)
+
+기획안 12장의 6개에 더한 단계입니다. `BILI_HUMAN_REVIEW=1` 일 때만 켜지고, 끄면 기존 6개 흐름 그대로입니다.
+
+```mermaid
+flowchart LR
+    A4[4 분석] -->|게임을 고르지 않은 작업만| T{주제 확인<br/>사람}
+    T -->|게임 선택| A5[5 기획안<br/>资料 → 작성 ⇄ 硬标准 ⇄ 评审]
+    T -->|都不选| END1[종료, 기획안 없음]
+    A5 --> P{기획안 승인<br/>사람}
+    P -->|批准| OK[status = validated]
+    P -->|打回 + 의견, 최대 2회| A5
+    P -->|放弃 · 시간 초과 72시간| NR[status = needs_review]
+```
+
+- **승인은 사람만**: 이 단계에는 LLM 도, LLM 이 쓰는 승인 도구도 없습니다. 슈퍼바이저는 단계를 시작시킬 수만 있습니다.
+- **내용에 묶인 승인**: 보여 준 내용의 SHA-256 을 요청과 함께 보내고, 답의 해시와 지금 기획안의 해시가 같을 때만 승인으로 칩니다.
+- **기계 검사를 통과하지 못한 기획안에는 '批准' 선택지를 주지 않습니다.**
+- **기다리는 동안 꺼도 됨**: `BILI_REVIEW_WAIT_MIN`(기본 30분) 안에 답이 없으면 `outputs/pending/<run_id>.json` 에 저장하고 끝냅니다. 답한 뒤 `python main.py resume --checkpoint <파일>` 로 이어 하며, 끝난 단계는 다시 하지 않습니다.
+- **로컬 → 온라인**: 지금은 로컬 n8n(`n8n/setup_local.sh`). 온라인 n8n 으로 옮길 때는 `BILI_REVIEW_URL`(https 필수)·`BILI_REVIEW_SECRET` 과 워크플로 가져오기만 바꿉니다. 공개 웹사이트에서는 승인 화면을 웹사이트 안에 두고(사용자가 n8n 화면을 열지 않게) 결과를 팀 Supabase 에 저장하는 것이 다음 단계입니다. 승인 기록 테이블은 팀 스키마(`youtube/db/schema.sql`) 변경이라 협의 전이며, 지금은 보고서의 `human_reviews` 와 n8n Data Table `bili_reviews` 에만 남습니다.
+
 슈퍼바이저 프롬프트는 `prompts/supervisor.md`. 시스템 프롬프트는 모두 한국어, 策划案 본문만 간체 중국어.
+
+### 2-2. 8 영상 해부 (고른 게임 → 做法手册)
+
+`BILI_LIVE_DISSECT=1` 일 때 5 기획안 앞에서 한 번 합니다(기본 꺼짐). `python main.py live --dissect` 로 이 단계만 따로 돌릴 수도 있습니다.
+
+```mermaid
+flowchart LR
+    G[사람이 고른 게임<br/>사전에 없는 이름도 가능] --> S[Aside 검색<br/>최근 14일, 부족하면 30일]
+    S --> F[거르기 · 코드]
+    F --> D[영상 상세<br/>자막 · 첫 1·3·5초 화면]
+    D --> L[영상별 해부 · LLM]
+    L -->|무관한 영상이면 다음 후보| D
+    L --> C{자막 원문 대조 · 코드}
+    C -->|없는 말 인용| L
+    C --> P[手册 작성 · LLM] --> K{근거 영상·숫자 확인 · 코드}
+    K --> PB[做法手册 → 5 기획안]
+```
+
+| 단계 | 규칙 |
+|---|---|
+| 검색 | '조회순 + 기간' 을 빌리빌리가 일부 키워드에서 무시하므로(실측) 기본 정렬 결과와 합치고 게시일을 코드가 다시 확인. 페이지 사이 2초 이상, 같은 게임 6시간 캐시 |
+| 거르기 | 태그·설명·제목에 게임 없음 / 60분 초과 / 공식·구단 계정 / 제목이 다른 게임 / 태그에 다른 게임이 섞이고 제목에 이 게임 없음 / 같은 UP 주 3번째부터 |
+| A 档 | 중국어 자막 있음: 구간마다 자막 원문을 인용해야 하고, 그 시각 자막에 없으면 거부 |
+| B 档 | 자막 없음: 제목·표지·화면만. 대사·흐름을 추측하지 못하게 구간을 비우도록 강제 |
+| 手册 | 숫자는 코드. 결론은 근거 영상 2개 이상 共性, 1개 单例, 0개 폐기. 자료에 없는 숫자·예측 표현이 있으면 폐기 |
+| 한 화면 요약 | `playbook.summary` (LLM 없음, 보고서 `playbook.summary`): 주제마다 근거 영상이 가장 많은 共性 하나씩 최대 4개, 共性 이 3개보다 적을 때만 单例. 사용자 화면에는 이것을, 전체 手册는 「查看依据」에 |
+| 실패 | Aside 없음·꺼짐·시간 초과·검증 페이지(우회하지 않음)·결과 없음 → 手册 없이 기획안을 쓰고 경고. 관련 영상 5개 미만은 样本不足 |
+| 안전 | 게임 이름은 JSON·URL 인코딩으로만 전달, 가져온 글은 자료로만 취급, 영상 파일은 내려받지 않음 |
+
+읽지 못하는 것: 弹幕 밀도(확인 안 됨), 챕터(있는 영상을 아직 못 봄).
+
+### 2-3. 5 기획안 루프 (LangGraph)
+
+```mermaid
+stateDiagram-v2
+    [*] --> research
+    research --> write: 选题 방향 + 게임 사실
+    write --> hard_check
+    hard_check --> score: 통과
+    hard_check --> decide: 실패
+    score --> decide
+    decide --> write: 다시 쓰기
+    decide --> handoff: 통과 또는 한도
+    handoff --> submit_review: 사람 승인 켜짐 (멈춤 1)
+    handoff --> storyboard: 꺼짐 + 통과
+    handoff --> [*]: 꺼짐 + 불합격
+    submit_review --> wait_human
+    wait_human --> research: 打回 + 의견 (멈춤 2)
+    wait_human --> storyboard: 批准
+    wait_human --> [*]: 放弃
+    storyboard --> [*]: 分镜 (못 쓰면 멈춤, resume 으로 다시)
+```
+
+| 항목 | 방법 |
+|---|---|
+| 기획안 규격 plan-v2 | plan-v1 필드 전부 + `audience_promise_zh`, `reference_videos`, `facts`, `interaction_points`. 批准 뒤에 `shots`(分镜表), `assets_needed`, `ai_use` 가 붙는다 |
+| 硬标准 (코드) | `tools/plan_standards.py`. 占位话, 手册 길이 구간, 사실 출처, 참고 영상, 제목, 저작권. 하나라도 어기면 评审 로 가지 않고 다시 쓴다 |
+| 分镜 (LLM + 코드) | 사람이 내용을 批准 한 뒤에만 `storyboard` 담당(`w5_storyboard.md`)이 쓴다. 내용 필드는 바꿀 수 없고, 승인 해시는 分镜 을 빼고 계산하므로 승인이 그대로 유효하다. 弹幕 흉내(弹幕 는 B站 기능)·타인 영상·AI 声明·占位话·예측 표현은 한 번 돌려보내고, H1–H4(이어짐·길이·글자 수·素材)는 小细节 로만 보여 준다. 사람 승인이 꺼져 있으면 통과한 내용에 바로 붙인다 |
+| 评审 (LLM) | 内容企划 관점의 7개 항목(选题价值·内容含量·差异化·内容推进·标题封面·社区感·依据风险) 1–5점. 分镜 은 아직 없다. 모두 4점 이상 + ⑦ 미해결 없음 + 막는 문제 없음이면 통과. 점수마다 기획안 원문 인용이 필요하고 코드가 확인한다(틀리면 무효). 작성 담당의 설명은 보지 않는다. 字号·音效·动效 같은 세부는 `minor` 에만 적고 통과 여부와 다시 쓰기에 영향을 주지 않는다 |
+| 资料 (LLM + 코드) | 쓰기 전에 `researcher` 가 选题 방향을 정하고 `web_search`·`web_fetch` 로 게임 사실을 찾는다. 사실마다 원문 인용이 있어야 하고, 읽은 페이지에 그 문장과 숫자가 있는지 코드가 대조한다(없으면 버림). 찾았으면 내용에 2건 이상 써야 하고(H14), 게임 기능을 근거 없이 단정하면 评审 이 막는다. 못 찾으면 경고를 남기고 의견으로만 쓴다. 끄기: `BILI_PLAN_RESEARCH=0` |
+| 选题 제한 | 게임을 하는·보는 사람을 위한 영상이고(UP主 를 가르치는 영상 아님) 线下实拍 없이 만들 수 있어야 한다. 评审 이 `topic_check` 로 판정하고 코드가 막는다(빠지면 통과 아님) |
+| 다시 쓰기 | 현재 원고 + 통과하지 못한 항목만 주고 **고친 필드만** 받아 코드가 합친다. 시키지 않은 곳이 바뀌면 경고 |
+| 한도 | 첫 단계 3개, 打回 마다 2개, 打回 2회(최대 7개), 작업당 추정 $2(진행 중인 호출은 끝까지 한다), 나아지지 않으면 조기 중단. 가장 좋은 원고를 남긴다 |
+| 비용 줄이기 | 프롬프트 캐시(시스템·도구 + 도구 루프의 앞 대화), 에이전트별 effort(`config.EFFORT`, `BILI_EFFORT` 로 덮어쓰기), 부분 수정, 评审 입력 줄이기. 캐시 단가를 반영한 추정 비용과 에이전트별 비용을 `usage.by_agent` 에 남긴다. effort 를 낮춘 뒤의 품질은 아직 실제 실행으로 확인하지 않았다 |
+| 멈춤·이어하기 | 상태는 `outputs/plan_graph.sqlite`(600), 작업 공간은 `outputs/pending/`. 양식 보내기와 기다리기를 다른 노드로 나눠 두 번 보내지 않는다. 끝나면 기록을 지운다 |
+| 아직 안 한 것 | 사람 점수와 评审 점수를 맞추는 校准. 그 전에는 '4점' 이 사람의 4점과 같다고 볼 수 없다 |
 
 ## 3. 데이터 수집 — Aside 브라우저
 
 빌리빌리 랭킹(`ranking/v2`)과 영상 상세(`view`) API 는 일반 HTTP 요청에 봇 차단(-352, 412)이 걸려 Python 에서 자동 수집할 수 없습니다.
-그래서 **사용자가 Aside 브라우저로 수집 → CSV → 수집 에이전트가 읽기** 흐름을 1순위로 둡니다(수업 안내 방식).
+그래서 **Aside 의 일일 크롤러(매일 09:00) → JSON → 수집 에이전트가 그 폴더를 바로 읽기**(`BILI_ASIDE_SOURCE_DIR`) 흐름을 1순위로 둡니다. 손으로 내보낸 CSV 는 `data/aside/` 에 둡니다.
 
 ```
 사용자 ─ Aside 브라우저 ─ bilibili.com (실제 브라우저라 랭킹·화제 태그·공식 활동이 정상 동작)
-              │ CSV 내보내기 → data/aside/
+              │ 매일 bilibili_YYYY-MM-DD.json (자동) · CSV 내보내기 → data/aside/ (수동)
               ▼
    1 수집 에이전트 ── load_aside ─┬─ 신선(≤48시간) → 사용, 출처 'aside'
                                  └─ 없음·오래됨  → 공개 API(종합 인기·핫서치)로 대체
@@ -79,10 +174,17 @@ flowchart TD
 | 앞 단계 없이 뒤 단계 호출 (예: 점수 전 분석) | `supervisor._delegate` — `requires` 체인 1→2→3→4→5 |
 | 수집 0개인데 다음 단계 진행 | `_delegate` — 수집 에이전트를 다시 부르도록 오류 반환 |
 | 같은 에이전트 중복 실행 | `_delegate` |
-| 기획안 규칙 위반(구조·시간·저작권·'仅供排序参考'·데이터 출처·예측 표현) | `tools/plan_rules.check_plan` (5단계 안에서 자동) |
-| 검토 불합격 | 5단계 안에서 작성 에이전트에게 1회 되돌림, 그래도 실패면 `needs_review` |
+| 기획안 규칙 위반(구조·시간·저작권·'仅供排序参考'·데이터 출처·예측 표현) | `tools/plan_rules.check_plan` + 硬标准 `plan_standards.check` (5단계 안에서 자동) |
+| 评审 불합격, 인용이 틀린 점수 | `plan_graph.decide` — 한도 안에서 되돌림, 그래도 실패면 `needs_review` |
+| 출력이 잘린(max_tokens) 제출 | `loop.run_tool_loop` — 제출로 받지 않음 |
 | 최종 요약의 조회수 예측 표현 | `check_report_submission` — 제출 거부 |
 | 가중치 자동 적용 | 6단계는 보정안만 저장, 적용은 사람 승인 |
+| 영상 해부를 켜고 해부 없이 기획안 작성 / 끈 상태에서 해부(비용) | `supervisor._check_dissect_gate` |
+| 자막에 없는 말 인용, 근거 없는 手册 결론 | `w8_dissector.check_dissection`, `playbook.check_conclusions` |
+| 사람의 주제 확인 없이 기획안 작성, 승인 요청 없이 보고 | `supervisor._check_human_gate`, `check_report_submission` (사람 승인이 켜졌을 때) |
+| 사람이 고른 게임과 다른 게임으로 기획 | `w5_planner.rule_check` — 규칙 검사 실패 |
+| n8n 연결 실패·시간 초과·맞지 않는 답을 승인으로 처리 | `w7_human_review._wait` — 모두 '승인 아님'(fail closed) |
+| 외부 글자(영상 제목·LLM 출력)가 n8n 식 `{{ }}` 이나 HTML 로 실행됨 | `w7_human_review._esc` — 이스케이프 + 중괄호 무력화 |
 
 ## 5. 팀 공용 DB (13장)
 

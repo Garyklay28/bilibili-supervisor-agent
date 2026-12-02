@@ -8,7 +8,9 @@ import json
 import os
 import urllib.request
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional
+
+from .alias_store import TEMP_PREFIX
 
 PLATFORM = "bilibili"
 CONFLICT = {"raw_snapshots": "id", "videos": "platform,video_id,run_id", "topic_scores": "run_id,platform,game_id",
@@ -18,6 +20,11 @@ ORDER = ["raw_snapshots", "videos", "topic_scores", "analyses", "plans", "upload
 
 def _iso(ts) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+
+def _game_id(gid: Optional[str]) -> Optional[str]:
+    """임시 게임(custom_…)은 팀 games 표에 없으므로 null 로 넣는다."""
+    return None if not gid or gid.startswith(TEMP_PREFIX) else gid
 
 
 def build_rows(ws, report: Dict) -> Dict[str, List[Dict]]:
@@ -33,12 +40,14 @@ def build_rows(ws, report: Dict) -> Dict[str, List[Dict]]:
     for v in ws.videos:
         hours = max(now_h - (v.get("pubdate") or 0) / 3600, 1) if v.get("pubdate") else None
         rows["videos"].append({
-            "video_id": v["bvid"], "platform": PLATFORM, "run_id": rid, "game_ids": v.get("game_ids") or [],
+            "video_id": v["bvid"], "platform": PLATFORM, "run_id": rid, "game_ids": [g for g in v.get("game_ids") or [] if _game_id(g)],
             "channel_id": v.get("author"), "title": v["title"], "views": v["view"], "likes": v["like"],
             "comments": v["reply"], "coins": v["coin"], "favorites": v["favorite"], "duration_sec": v.get("duration_sec"),
             "is_short": v["duration_sec"] < 60 if v.get("duration_sec") else None, "published_at": _iso(v.get("pubdate")),
             "outlier_multiple": None, "views_per_hour": round(v["view"] / hours, 1) if hours else None})
     for s in ws.cache.get("game_scores") or []:
+        if _game_id(s["game_id"]) is None:
+            continue
         c = s["components"]
         rows["topic_scores"].append({"run_id": rid, "platform": PLATFORM, "game_id": s["game_id"],
                                      "demand": c["demand"], "outlier": c["outlier"], "freshness": c["freshness"],
@@ -47,12 +56,12 @@ def build_rows(ws, report: Dict) -> Dict[str, List[Dict]]:
     a = ws.findings.get("analyst")
     if a:
         rows["analyses"].append({"analysis_id": "%s:%s" % (rid, PLATFORM), "run_id": rid, "platform": PLATFORM,
-                                 "game_id": ws.requested_game["game_id"] if ws.requested_game else None,
+                                 "game_id": _game_id(ws.requested_game["game_id"]) if ws.requested_game else None,
                                  "summary": a.get("summary_ko"), "claims": a.get("claims", [])})
     plan = report.get("plan")
     if plan:
         rows["plans"].append({"plan_id": plan["plan_id"], "run_id": rid, "platform": PLATFORM,
-                              "game_id": plan.get("game_id"), "plan": plan, "status": plan.get("status", "draft")})
+                              "game_id": _game_id(plan.get("game_id")), "plan": plan, "status": plan.get("status", "draft")})
     for u in ws.cache.get("performance_uploads") or []:
         rows["uploads"].append({"video_id": u["bvid"], "plan_id": u.get("plan_id"), "platform": PLATFORM})
         if u.get("latest"):

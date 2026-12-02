@@ -3,7 +3,7 @@
 왜 Aside 인가
 - 빌리빌리 랭킹(ranking/v2)·영상 상세(view) API 는 일반 HTTP 요청에 봇 차단(-352 / 412)이 걸린다.
 - Aside 는 사용자가 직접 쓰는 실제 브라우저라 페이지와 API 가 정상 동작하고, 랭킹·화제 태그·공식 활동까지 모은다.
-- Aside 는 Python 에서 호출할 수 없으므로, Aside 가 만든 CSV 를 data/aside/ 에 두면 이 모듈이 읽는다.
+- Aside 의 일일 크롤러가 쓴 JSON 을 BILI_ASIDE_SOURCE_DIR 에서 바로 읽는다(옮길 필요 없음). 손으로 내보낸 CSV·JSON 은 data/aside/ 에 둔다.
   (팀 DB 13장 raw_snapshots.source 의 'aside' 값과 같은 의미)
 
 파일 규칙 (data/aside/, 가장 최근 파일 사용)
@@ -17,6 +17,7 @@
 import csv
 import io
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,6 +57,7 @@ COLUMNS = {
     "collected_at": ["collected_at", "at", "수집시각", "采集时间"],
 }
 GAME_PARTITIONS = {"游戏", "게임", "game", "games"}
+JSON_NAME = re.compile(r"bilibili_(\d{4}-\d{2}-\d{2})\.json$")
 ENCODINGS = ("utf-8-sig", "gb18030", "cp949")
 
 
@@ -136,9 +138,23 @@ def _latest(pattern: str) -> Optional[Path]:
     return files[-1] if files else None
 
 
-def _latest_json() -> Optional[Path]:
-    files = sorted(config.ASIDE_DIR.glob("bilibili_*.json"), key=lambda p: p.stat().st_mtime)
-    return files[-1] if files else None
+def _read_latest_json() -> Optional[Tuple[Path, Dict]]:
+    """data/aside/ 와 Aside 크롤러 폴더를 함께 보고 가장 최근 날짜의 파일을 읽는다. 날짜가 같으면 나중에 쓴 파일.
+
+    파일 이름은 bilibili_YYYY-MM-DD.json 만 본다(_全站 등 범위가 다른 파일 제외).
+    아직 쓰는 중이거나 깨진 파일은 건너뛰고 그 앞 파일을 쓴다.
+    """
+    dirs = [config.ASIDE_DIR] + ([Path(config.ASIDE_SOURCE_DIR).expanduser()] if config.ASIDE_SOURCE_DIR else [])
+    files = [(m.group(1), p.stat().st_mtime, p) for d in dirs for p in d.glob("bilibili_*.json")
+             for m in [JSON_NAME.match(p.name)] if m]
+    for _, _, path in sorted(files, reverse=True):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(raw, dict) and raw.get("videos"):
+            return path, raw
+    return None
 
 
 def _local_ts(s: str) -> Optional[float]:
@@ -156,10 +172,10 @@ def load_json() -> Optional[Dict]:
                     official_event:{mission_id,event_tags[]}, tags[]}]}
     반응률·제목 진단 같은 Aside 계산값은 쓰지 않고 원본 수치로 다시 계산한다(공식이 다름: Aside 는 댓글 포함).
     """
-    path = _latest_json()
-    if path is None:
+    found = _read_latest_json()
+    if found is None:
         return None
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    path, raw = found
     crawled = _local_ts(raw.get("crawled_at", ""))
     age_h = (time.time() - (crawled or path.stat().st_mtime)) / 3600
     videos, events = [], {}

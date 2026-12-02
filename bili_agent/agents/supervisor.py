@@ -4,20 +4,23 @@
                 ◀─BiliReport─                       ◀── 작업 공간(Workspace)으로 결과 공유 ──
 
   1 collector → 2 normalizer → 3 scorer(코드) → 4 analyst → 5 planner(작성+검토) │ 6 performance(별도)
+  BILI_HUMAN_REVIEW=1 이면 4 다음(게임을 고르지 않은 작업의 주제 확인), 5 다음(기획안 승인)에 7 human_review 가 들어간다.
+  BILI_LIVE_DISSECT=1 이면 5 앞에 8 dissector(고른 게임의 최근 인기 영상 해부 → 做法手册)가 들어간다.
 
 - 에이전트끼리는 직접 대화하지 않는다. 모든 지시는 슈퍼바이저가, 모든 데이터는 작업 공간이 전달한다.
 - 순서는 슈퍼바이저(LLM)가 정하지만, 앞 단계 없이 뒤 단계를 부르는 일은 코드가 막는다(requires 체인).
 - run_dry(): LLM 없이 intent별 기본 계획을 코드로 실행 (API 키 없이 데이터 파이프라인 확인·테스트용).
 """
+from pathlib import Path
 from typing import Dict, Optional
 
 from .. import config
 from ..contracts import BiliReport, BiliTask
 from ..tools import metrics, plan_rules
-from ..tools.alias_store import AliasStore
+from ..tools.alias_store import TEMP_PREFIX, AliasStore
 from ..workspace import Workspace
-from .loop import LLM, run_tool_loop
-from .workers import WORKERS
+from .loop import LLM, run_tool_loop, usage_with_cost
+from .workers import WORKERS, w7_human_review as hr
 from .workers.w4_analyst import h_get_duration_type_distribution, h_get_top_titles
 from .workers.w5_planner import assemble_plan
 
@@ -54,11 +57,27 @@ class BiliSupervisor:
 
     # ── LLM 슈퍼바이저 ─────────────────────────────────────
     def run(self, task: BiliTask) -> BiliReport:
-        self.llm = self.llm or LLM()
-        ws = self.last_ws = Workspace(task, self.alias)
+        ws = Workspace(task, self.alias)
         ws.log("supervisor", "task", task.to_prompt().replace("\n", " | "))
+        return self._run(ws, task.to_prompt() + "\n\n위 BiliTask를 처리하세요.")
+
+    def resume(self, checkpoint: Path) -> BiliReport:
+        """사람의 답을 기다리며 멈춘 실행을 이어서 한다. 끝난 단계는 다시 하지 않는다."""
+        ws = Workspace.load(checkpoint, self.alias)
+        ws.log("supervisor", "resume", str(checkpoint))
+        ws.cache.pop("review_unavailable", None)  # 지난번에 n8n 이 꺼져 있었더라도 이번에 다시 확인한다
+        report = self._run(ws, worker_context(ws) + "\n\n앞 단계는 이미 끝났고, 사람의 답을 기다리며 멈춰 있었습니다. "
+                               "human_review 를 다시 불러 답을 확인하고 이어서 진행하세요.")
+        if report.resume_from is None:
+            Path(checkpoint).unlink()  # 다 끝났으면 승인 양식 주소가 든 파일을 남기지 않는다
+        return report
+
+    def _run(self, ws: Workspace, first: str) -> BiliReport:
+        self.llm = self.llm or LLM()
+        self.last_ws = ws
         system = (config.PROMPT_DIR / "supervisor.md").read_text(encoding="utf-8")
-        first = task.to_prompt() + "\n\n위 BiliTask를 처리하세요."
+        system += "\n\n" + ("[사람 승인: 켜짐]" if config.HUMAN_REVIEW else "[사람 승인: 꺼짐 — human_review 를 부르지 마세요]")
+        system += "\n" + ("[영상 해부: 켜짐]" if config.LIVE_DISSECT else "[영상 해부: 꺼짐 — dissector 를 부르지 마세요]")
         result, warns = run_tool_loop(self.llm, ws, "supervisor", system, SUPERVISOR_TOOLS,
                                       {"delegate": self._delegate}, first, "submit_report",
                                       config.SUPERVISOR_MAX_STEPS,
@@ -78,13 +97,15 @@ class BiliSupervisor:
             raise RuntimeError("%s(%s) 는 %s 가 먼저 끝나야 합니다." % (worker, spec.stage, spec.requires))
         if spec.requires and not ws.collected:
             raise RuntimeError("수집된 영상이 0개라 %s 를 진행할 수 없습니다. collector 에게 다른 출처(공개 API 등)를 쓰도록 다시 지시하세요." % worker)
-        if worker in ws.findings and worker != "performance":
+        if worker in ws.findings and worker not in ("performance", "human_review"):
             raise RuntimeError("%s 는 이미 실행했습니다. 결과는 작업 공간에 있습니다." % worker)
+        self._check_human_gate(ws, worker)
+        self._check_dissect_gate(ws, worker)
         ws.log("supervisor", "delegate→" + worker, instruction)
         context = worker_context(ws)
         if spec.run_code:  # 코드가 단계를 진행 (3 점수화: LLM 없음 / 5 기획안: 작성·검토 루프)
             return {"worker": worker, "stage": spec.stage, **spec.run_code(ws, self.llm, instruction, context)} \
-                if worker == "planner" else {"worker": worker, "stage": spec.stage, **spec.run_code(ws, self.llm, instruction)}
+                if worker in ("planner", "human_review", "dissector") else {"worker": worker, "stage": spec.stage, **spec.run_code(ws, self.llm, instruction)}
         pre = spec.pre_run(ws) if spec.pre_run else None
         msg = context + ("\n\n[코드가 먼저 처리한 결과]\n%s" % pre if pre else "") + "\n\n[지시]\n" + instruction
         findings, warns = run_tool_loop(self.llm, ws, worker, spec.system_prompt, spec.all_tools, spec.handlers,
@@ -97,6 +118,31 @@ class BiliSupervisor:
                     "error": "수집된 영상이 0개입니다. 다른 출처를 쓰도록 collector 를 다시 부르세요."}
         ws.findings[worker] = findings
         return {"worker": worker, "stage": spec.stage, "ok": True, "findings": findings}
+
+    @staticmethod
+    def _check_human_gate(ws: Workspace, worker: str) -> None:
+        """사람 승인 관문. 슈퍼바이저(LLM)가 순서를 바꾸거나 건너뛰어도 여기서 막힌다."""
+        if not config.HUMAN_REVIEW:
+            if worker == "human_review":
+                raise RuntimeError("사람 승인이 꺼져 있습니다(BILI_HUMAN_REVIEW=0). human_review 없이 진행하세요.")
+            return
+        if ws.cache.get("review_unavailable") or hr.stopped(ws):
+            raise RuntimeError("사람 승인을 받지 못해 더 진행할 수 없습니다. submit_report 하세요.")
+        if hr.pending(ws) and worker != "human_review":
+            raise RuntimeError("사람의 답을 기다리는 중입니다. submit_report 하세요(나중에 이어서 실행).")
+        if worker in ("planner", "dissector") and not hr.approved_topic(ws):
+            raise RuntimeError("%s 전에 human_review 로 사람의 주제 확인을 받아야 합니다." % worker)
+        if worker == "human_review" and "planner" not in ws.findings and hr.approved_topic(ws):
+            raise RuntimeError("게임은 이미 사람이 정했습니다. %s 를 부르세요." % ("dissector" if config.LIVE_DISSECT and
+                                                                     "dissector" not in ws.findings else "planner"))
+
+    @staticmethod
+    def _check_dissect_gate(ws: Workspace, worker: str) -> None:
+        """비용이 드는 영상 해부는 켰을 때만, 그리고 켰으면 기획안 앞에서 반드시 한 번 시도한다."""
+        if worker == "dissector" and not config.LIVE_DISSECT:
+            raise RuntimeError("영상 해부가 꺼져 있습니다(BILI_LIVE_DISSECT=0). dissector 없이 진행하세요.")
+        if worker == "planner" and config.LIVE_DISSECT and "dissector" not in ws.findings:
+            raise RuntimeError("planner 전에 dissector 로 고른 게임의 최근 인기 영상을 먼저 해부해야 합니다.")
 
     # ── LLM 없는 실행 (dry-run) ────────────────────────────
     def run_dry(self, task: BiliTask) -> BiliReport:
@@ -158,9 +204,8 @@ def worker_context(ws: Workspace) -> str:
     lines = [ws.task.to_prompt(), "run_id: %s" % ws.run_id]
     if ws.requested_game:
         g = ws.requested_game
-        lines.append("requested_game: game_id=%s zh=%s ko=%s" % (g["game_id"], g["zh"], g["ko"]))
-    elif ws.task.game:
-        lines.append("requested_game: '%s' 은(는) 별칭 사전에 없음" % ws.task.game)
+        lines.append("requested_game: game_id=%s zh=%s ko=%s%s" % (
+            g["game_id"], g["zh"], g["ko"], " (별칭 사전에 없음 — 이번 실행에서만 쓰는 이름)" if g["game_id"].startswith(TEMP_PREFIX) else ""))
     if ws.collected:
         lines.append("data: 수집 %d개 / 정규화 %d개, 핫키워드 %d개, Aside 공식 활동 %d개" % (
             len(ws.raw_videos), len(ws.videos), len(ws.keywords), len(ws.aside_events)))
@@ -175,16 +220,10 @@ def check_report_submission(ws: Workspace, inp: Dict) -> Optional[str]:
     if hits:
         return ("summary_ko/warnings 에 조회수·반응 예측 표현이 있습니다: %s. 점수는 정렬 참고용이므로 과거 데이터 사실로만 다시 쓰세요."
                 % " / ".join("「%s」" % h for h in hits))
+    if config.HUMAN_REVIEW and "planner" in ws.findings and not ws.cache.get("review_unavailable") \
+            and not any(r["stage"] == "plan" for r in ws.cache.get("human_reviews") or []):
+        return "기획안이 있으니 human_review 로 사람의 최종 승인을 먼저 요청하세요."
     return None
-
-
-def _usage_with_cost(ws: Workspace) -> Dict:
-    u = dict(ws.cache.get("usage") or {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0})
-    price = config.PRICE_PER_MTOK.get(config.MODEL)
-    if price:
-        u["model"] = config.MODEL
-        u["estimated_cost_usd"] = round(u["input_tokens"] / 1e6 * price[0] + u["output_tokens"] / 1e6 * price[1], 4)
-    return u
 
 
 def build_report(ws: Workspace, summary_ko: str) -> BiliReport:
@@ -209,13 +248,23 @@ def build_report(ws: Workspace, summary_ko: str) -> BiliReport:
 
     plan, validation = assemble_plan(ws), ws.cache.get("plan_validation")
     if plan is not None:
-        plan["status"] = "validated" if validation and validation["passed"] else "needs_review"
-        if plan["status"] == "needs_review":
+        machine_ok = bool(validation and validation["passed"])
+        human_ok = hr.plan_approved(ws) if config.HUMAN_REVIEW else True
+        plan["status"] = "validated" if machine_ok and human_ok else "needs_review"
+        if not machine_ok:
             ws.warnings.append("策划案 %s 未通过校验，需要人工审核" % plan["plan_id"])
+        elif not human_ok:
+            ws.warnings.append("策划案 %s 还没有得到人工批准" % plan["plan_id"])
     perf = None
     if "performance" in f:
         perf = {"agent": f["performance"], "uploads": ws.cache.get("performance_uploads"),
                 "weight_proposal": ws.cache.get("weight_proposal")}
+
+    checkpoint = None
+    no_storyboard = bool(config.HUMAN_REVIEW and plan is not None and plan["status"] == "validated" and not plan.get("shots") and ws.cache.get("plan_thread"))
+    if hr.pending(ws) or no_storyboard:
+        checkpoint = str(ws.save(config.PENDING_DIR / ("%s.json" % ws.run_id)))
+        ws.warnings.append(("分镜 을 다시 쓰려면 이어서 실행" if no_storyboard else "사람의 답을 기다리는 중입니다. 답한 뒤 이어서 실행") + ": python main.py resume --checkpoint %s" % checkpoint)
 
     return BiliReport(
         task_id=ws.task.task_id, intent=ws.task.intent, summary_ko=summary_ko, run_id=ws.run_id,
@@ -223,8 +272,12 @@ def build_report(ws: Workspace, summary_ko: str) -> BiliReport:
         title_diagnosis=title_diag, duration_advice=duration,
         overseas_trend_cards=a.get("overseas_trend_cards", []),
         alias_candidates=f.get("normalizer", {}).get("alias_candidates", []),
-        plan=plan, plan_validation=validation, performance=perf,
+        plan=plan, plan_validation=validation, playbook=ws.cache.get("playbook"), performance=perf,
+        # 양식 주소(승인 권한이 든 링크)는 보고서에 넣지 않는다
+        human_reviews=[{k: v for k, v in r.items() if k not in ("form_url", "choices")}
+                       for r in ws.cache.get("human_reviews") or []],
+        resume_from=checkpoint,
         agent_stages={k: v.get("summary_ko") for k, v in f.items()},
-        data_sources=ws.data_sources, agent_trace=ws.trace, usage=_usage_with_cost(ws),
+        data_sources=ws.data_sources, agent_trace=ws.trace, usage=usage_with_cost(ws),
         warnings=list(dict.fromkeys(ws.warnings)),
     )

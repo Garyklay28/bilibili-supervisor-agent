@@ -1,0 +1,230 @@
+"""策划案(plan-v2) 硬标准 — LLM 없음. check 는 내용 기획을, check_shots 는 批准 뒤에 쓴 分镜 을 본다. H1–H4(镜头 이어짐·길이·글자 수)는 提醒(warnings)일 뿐 막지 않는다.
+
+2026-12-03 사용자: 평가는 内容企划 관점에서 한다. 镜头 이어짐·길이·글자 수로 기획안을 돌려보내지 않는다.
+弹幕 은 B站 이 주는 기능이므로 화면 안에 직접 그려 넣지 않는다(H7).
+오류마다 code·field·location·problem·fix_hint 를 붙여 작성 에이전트가 그 부분만 고치게 한다.
+"""
+import re
+from typing import Any, Dict, List, Optional
+
+from . import plan_rules
+
+MAX_SHOT_S = 12
+OPENING_S, OPENING_SHOTS = 5, 2
+CHARS_PER_S = (3.0, 6.0)
+MIN_PLAYBOOK_VIDEOS = 5
+TITLE_LEN = (8, 40)
+SOURCES = ["自录", "官方素材", "图示", "AI生成", "他人视频"]
+ASSET_SOURCES = SOURCES + ["音乐/音效库"]
+FACT_KINDS = ["web", "video", "activity", "stat", "hot_keyword"]
+MIN_WEB_FACTS = 2  # 게임 자료를 찾았으면 내용에 적어도 이만큼 쓴다
+SHOT_FIELDS = ["shots", "assets_needed", "ai_use"]  # 사람이 내용을 批准 한 뒤에 쓰는 것
+NEW_FIELDS = ["audience_promise_zh", "reference_videos", "interaction_points", "facts"] + SHOT_FIELDS
+PLACEHOLDER = re.compile(r"待核实|待确认|待定|待补|待查|根据情况|视情况|视具体|制作前(再|须|需)|拍摄前(再|须|需)|后续再定|此处(填|插入|放)|占位|TBD|TODO|[X×]{2,}",
+                         re.I)
+LEAKED_JSON = re.compile(r'"\s*,\s*"[a-z][a-z_]{3,}"\s*:')  # 2026-12-03 실측: rationale_zh 안에 다음 필드가 글자로 섞여 들어옴
+SECTION_TIMING = re.compile(r"之间有空档或重叠|^最后一段结束于|的起止时间无效")
+SHOT_RULES_ZH = {"H5": "没有占位话", "H7": "画面、屏幕文字、素材里不模拟弹幕（弹幕是 B站自带的功能；口播里请观众发弹幕可以）",
+                 "H12": "不用别人的视频，除非写明授权", "H13": "用到 AI 配音或 AI 画面时写明 AI 声明"}
+SHOT_NOTES_ZH = {  # 参考, 어겨도 통과에 영향 없음
+    "H1": "分镜首尾相接，总长等于目标时长（误差 ≤1 秒）", "H2": "普通镜头 ≤%d 秒，前 %d 秒至少 %d 个镜头" % (MAX_SHOT_S, OPENING_S, OPENING_SHOTS),
+    "H3": "每个镜头都有画面、台词或屏幕文字、素材来源，有素材清单", "H4": "台词每秒 %d–%d 个字" % CHARS_PER_S,
+}
+STANDARDS_ZH = {
+    "AUDIENCE": "写明给谁看、看完得到什么", "H5": "没有占位话",
+    "H6": "目标时长在该游戏手册的中间一半区间（样本 ≥%d 个时）" % MIN_PLAYBOOK_VIDEOS,
+    "H8": "每个事实都有出处，出处存在于手册或每日数据", "H9": "参考视频 2–3 个，写明学了什么、不照搬什么",
+    "H10": "3 个不同标题，每个 %d–%d 字" % TITLE_LEN, "H11": "原有规则（结构、版权、数据来源、分数声明、不预测播放量）",
+    "H14": "查到游戏资料时，内容至少用上 %d 条（facts 里 source_kind=web）" % MIN_WEB_FACTS,
+}
+
+
+def spoken_len(text: str) -> int:
+    """말할 때의 길이: 한자는 한 글자씩, 영문·숫자는 덩어리 하나를 1로."""
+    return len(re.findall(r"[一-鿿]", text or "")) + len(re.findall(r"[A-Za-z0-9]+", text or ""))
+
+
+def norm(s: Any) -> str:
+    return re.sub(r"[^\w]", "", str(s or "")).lower()
+
+
+def texts(obj: Any, skip=()) -> List[str]:
+    """기획안 안의 모든 글자 값."""
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [t for k, v in obj.items() if k not in skip for t in texts(v, skip)]
+    if isinstance(obj, list):
+        return [t for v in obj for t in texts(v, skip)]
+    return []
+
+
+def evidence_index(videos: List[Dict], activities: List[Dict], keywords: List[Dict], playbook: Optional[Dict],
+                   research: Optional[Dict] = None) -> Dict[str, Dict]:
+    """사실의 출처로 인정하는 것 전부: 手册 영상·숫자, 일일 데이터 영상, 공식 활동, 핫키워드."""
+    vids = {v["bvid"]: {k: v.get(k) for k in ("title", "author", "view", "like", "coin", "favorite", "share", "danmaku", "mission_id")} for v in videos}
+    acts = {str(e["mission_id"]): e for e in activities}
+    stats: Dict[str, Any] = {}
+    if playbook:
+        for v in playbook["videos"]:
+            vids[v["bvid"]] = dict(v["metrics"], title=v["title"], author=v["author"], segments=v.get("segments") or [])
+            if v["metrics"].get("mission_id"):
+                acts.setdefault(str(v["metrics"]["mission_id"]), {"mission_id": v["metrics"]["mission_id"], "from_playbook": v["bvid"]})
+        stats = {k: x for k, x in playbook["stats"].items() if x not in (None, {}, [])}
+    return {"video": vids, "activity": acts, "stat": stats, "hot_keyword": {k["keyword"]: k for k in keywords},
+            "web": {f["id"]: f for f in (research or {}).get("facts") or []}}
+
+
+def _dicts(x: Any) -> List[Dict]:
+    return [i for i in x if isinstance(i, dict)] if isinstance(x, list) else []
+
+
+def _num(x: Any) -> Optional[float]:
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def _recorder():
+    errors: List[Dict] = []
+    notes: List[Dict] = []
+
+    def err(code: str, field: str, location: str, problem: str, fix: str = "", into: Optional[List[Dict]] = None) -> None:
+        (errors if into is None else into).append({"code": code, "field": field, "location": location, "problem": problem, "fix_hint": fix})
+
+    def note(*args: str) -> None:
+        err(*args, into=notes)
+    return errors, notes, err, note
+
+
+def _text_rules(part: Dict, err) -> None:
+    """H5 占位话(저작권 체크리스트는 '제작 전 확인' 이 정상이라 뺀다) · 새어 들어온 JSON."""
+    seen = set()
+    for key in part:
+        if key in ("copyright_checklist", "data_sources", "score_reference", "plan_id"):
+            continue
+        for t in texts(part[key]):
+            m = PLACEHOLDER.search(t)
+            if m and (key, m.group(0)) not in seen:
+                seen.add((key, m.group(0)))
+                err("H5", key, key, "占位话「%s」：%s" % (m.group(0), t[:40]), "写成确定的内容，不确定就换一个说法")
+    for key in part:
+        if any(LEAKED_JSON.search(t) for t in texts(part[key])):
+            err("FORMAT", key, key, "文字里混进了别的字段的 JSON（…\",\"字段\":…）", "重新提交这个字段的干净文字，混进去的内容放回它自己的字段")
+
+
+def check_shots(plan: Dict) -> Dict:
+    """批准 뒤에 쓴 分镜 검사 {passed, errors[], warnings[]}: errors 는 다시 내게 하는 것(版权·AI 声明·弹幕·占位话·예측), warnings 는 H1–H4 提醒."""
+    errors, notes, err, note = _recorder()
+    total = _num(plan.get("target_duration_sec")) or 0
+    shots = _dicts(plan.get("shots"))
+    facts = {str(f.get("id")) for f in _dicts(plan.get("facts"))}
+    part = {k: plan.get(k) for k in SHOT_FIELDS}
+    if not shots:
+        err("NO_SHOTS", "shots", "shots", "没有分镜表", "按时间顺序写出每个镜头")
+    prev = 0.0
+    opening = 0
+    for i, s in enumerate(shots):
+        loc = "镜头%s" % s.get("no", i + 1)
+        a, b = _num(s.get("start_sec")), _num(s.get("end_sec"))
+        if a is None or b is None or a >= b:
+            note("H1", "shots", loc, "起止时间无效（%s–%s）" % (s.get("start_sec"), s.get("end_sec")))
+            continue
+        if abs(a - prev) > 0.05:
+            note("H1", "shots", loc, "和上一个镜头之间有空档或重叠（%s→%s）" % (prev, a), "从 %s 秒开始" % prev)
+        prev = b
+        opening += a < OPENING_S
+        if b - a > MAX_SHOT_S:
+            note("H2", "shots", loc, "长 %.1f 秒，超过 %d 秒" % (b - a, MAX_SHOT_S), "拆成几个镜头")
+        line, screen = str(s.get("line_zh") or "").strip(), str(s.get("screen_text_zh") or "").strip()
+        if not str(s.get("visual_zh") or "").strip() or not (line or screen) or s.get("source") not in SOURCES:
+            note("H3", "shots", loc, "缺少画面、台词/屏幕文字或素材来源", "补全 visual_zh、line_zh 或 screen_text_zh、source")
+        if line:
+            rate = spoken_len(line) / (b - a)
+            if not CHARS_PER_S[0] <= rate <= CHARS_PER_S[1]:
+                note("H4", "shots", loc, "台词 %d 字 / %.1f 秒 = 每秒 %.1f 字" % (spoken_len(line), b - a, rate),
+                    "台词写 %d–%d 字，或改镜头时长" % (round(CHARS_PER_S[0] * (b - a)), int(CHARS_PER_S[1] * (b - a))))
+        if s.get("source") == "他人视频" and not str(s.get("license_zh") or "").strip():
+            err("H12", "shots", loc, "用了别人的视频却没写授权", "换成自录/官方素材/图示，或写明授权")
+        for fid in s.get("fact_ids") if isinstance(s.get("fact_ids"), list) else []:
+            if str(fid) not in facts:
+                note("H8", "shots", loc, "引用了不存在的事实 %s" % fid)
+    if shots and total and abs(prev - total) > 1:
+        note("H1", "shots", "最后一个镜头", "结束于 %s 秒，目标时长 %s 秒" % (prev, total))
+    if shots and opening < OPENING_SHOTS:
+        note("H2", "shots", "前 %d 秒" % OPENING_S, "只有 %d 个镜头" % opening, "前 %d 秒至少切 %d 个镜头" % (OPENING_S, OPENING_SHOTS))
+    for a in _dicts(plan.get("assets_needed")):
+        if a.get("source") == "他人视频" and not str(a.get("license_zh") or "").strip():
+            err("H12", "assets_needed", str(a.get("asset_zh")), "用了别人的视频却没写授权")
+    if not _dicts(plan.get("assets_needed")):
+        note("H3", "assets_needed", "assets_needed", "没有素材清单")
+    # H7 弹幕 은 B站 기능: 화면·屏幕文字·소재에 그려 넣지 않는다 (口播 에서 말로 부르는 것은 괜찮다)
+    for i, s in enumerate(shots):
+        if any("弹幕" in t for k in ("visual_zh", "framing_zh", "screen_text_zh") for t in texts(s.get(k))):
+            err("H7", "shots", "镜头%s" % s.get("no", i + 1), "画面或屏幕文字里出现了弹幕", "删掉画面里的弹幕；想让观众发弹幕就放在口播里说")
+    for a in _dicts(plan.get("assets_needed")):
+        if "弹幕" in str(a.get("asset_zh") or ""):
+            err("H7", "assets_needed", str(a.get("asset_zh")), "素材里有自制弹幕", "删掉这个素材")
+
+    _text_rules(part, err)
+    for phrase in plan_rules.find_prediction_phrases(" ".join(texts(part))):
+        err("H11", "shots", "分镜", "出现播放量/反响预测类表述: 「%s」" % phrase)
+
+    # H13 AI 声明
+    ai = plan.get("ai_use") if isinstance(plan.get("ai_use"), dict) else {}
+    used = ai.get("voice") or ai.get("visuals") or any(s.get("source") == "AI生成" for s in shots)
+    if used and "AI" not in str(ai.get("disclosure_zh") or "").upper():
+        err("H13", "ai_use", "ai_use.disclosure_zh", "用到 AI 但没写投稿时的 AI 声明")
+
+    return {"passed": not errors, "errors": errors, "warnings": notes}
+
+
+def check(plan: Dict, evidence: Dict[str, Dict], playbook: Optional[Dict] = None, require_activity_tag: bool = False) -> Dict:
+    """내용 기획 검사 {passed, errors[], warnings[]}. 分镜 은 보지 않는다(批准 뒤에 쓴다). 모양이 잘못된 값이 들어와도 예외를 내지 않고 오류로 남긴다."""
+    plan = {k: v for k, v in plan.items() if k not in SHOT_FIELDS}
+    try:
+        base = plan_rules.check_plan(plan, require_activity_tag=require_activity_tag)
+    except Exception as exc:  # 필드 모양이 완전히 틀린 기획안
+        base = {"passed": False, "errors": [{"field": "plan", "problem": "字段格式错误：%s" % exc}], "warnings": []}
+    errors, notes, err, note = _recorder()
+    for e in base["errors"]:  # 구간 시간이 안 맞는 것은 提醒
+        (notes if SECTION_TIMING.search(e["problem"]) else errors).append(dict(e, code="H11", location=e["field"]))
+    total = _num(plan.get("target_duration_sec")) or 0
+    facts = {str(f.get("id")): f for f in _dicts(plan.get("facts"))}
+    if not str(plan.get("audience_promise_zh") or "").strip():
+        err("AUDIENCE", "audience_promise_zh", "audience_promise_zh", "没写给谁看、看完得到什么")
+    _text_rules(plan, err)
+
+    # H6 时长
+    d = ((playbook or {}).get("stats") or {}).get("duration_sec")
+    if playbook and playbook["stats"]["videos"] >= MIN_PLAYBOOK_VIDEOS and d and total and not d["p25"] <= total <= d["p75"]:
+        err("H6", "target_duration_sec", "target_duration_sec", "目标 %d 秒，不在该游戏热门视频的 %d–%d 秒" % (total, d["p25"], d["p75"]))
+
+    # H8 事实
+    for fid, f in facts.items():
+        kind, ref = f.get("source_kind"), str(f.get("source_ref") or "")
+        if kind not in FACT_KINDS or ref not in {str(k) for k in evidence.get(kind, {})}:
+            err("H8", "facts", "事实 %s" % fid, "出处 %s:%s 在手册和每日数据里找不到" % (kind, ref), "换成存在的出处，或删掉这个事实")
+        if not str(f.get("claim_zh") or "").strip():
+            err("H8", "facts", "事实 %s" % fid, "没写事实内容")
+
+    # H14 游戏资料
+    web = evidence.get("web") or {}
+    used = {str(f.get("source_ref")) for f in facts.values() if f.get("source_kind") == "web"} & set(web)
+    if len(web) >= MIN_WEB_FACTS and len(used) < MIN_WEB_FACTS:
+        err("H14", "facts", "facts", "只用了 %d 条查到的游戏事实，至少 %d 条" % (len(used), MIN_WEB_FACTS), "从游戏资料里选能撑起内容的事实，写进要点和 facts")
+
+    # H9 参考视频
+    refs = _dicts(plan.get("reference_videos"))
+    if not 2 <= len({r.get("bvid") for r in refs}) <= 3:
+        err("H9", "reference_videos", "reference_videos", "需要 2–3 个参考视频，现在 %d 个" % len(refs))
+    for r in refs:
+        if r.get("bvid") not in evidence.get("video", {}):
+            err("H9", "reference_videos", str(r.get("bvid")), "手册和每日数据里没有这个视频")
+        if not str(r.get("learned_zh") or "").strip() or not str(r.get("not_copied_zh") or "").strip():
+            err("H9", "reference_videos", str(r.get("bvid")), "要写明学了什么、没有照搬什么")
+
+    # H10 标题
+    for t in plan.get("titles") if isinstance(plan.get("titles"), list) else []:
+        if not TITLE_LEN[0] <= len(str(t)) <= TITLE_LEN[1]:
+            err("H10", "titles", "标题", "「%s」%d 字，应为 %d–%d 字" % (t, len(str(t)), *TITLE_LEN))
+
+    return {"passed": not errors, "errors": errors, "warnings": base["warnings"] + notes}

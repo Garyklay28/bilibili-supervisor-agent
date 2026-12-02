@@ -4,8 +4,11 @@
 각 에이전트는 도구를 통해 필요한 요약만 꺼내 본다 → 토큰 절약 + 숫자 환각 방지.
 에이전트 사이의 결과 전달도 이 작업 공간을 거친다(수직 구조: 에이전트끼리 직접 대화하지 않음).
 """
+import json
 import time
+from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .contracts import BiliTask
@@ -18,9 +21,8 @@ class Workspace:
         self.alias = alias_store
         self.run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.requested_game: Optional[Dict] = None
-        if task.game:
-            self.requested_game = alias_store.resolve(task.game) or next(
-                iter(alias_store.find_in_text(task.game)), None)
+        if task.game and task.game.strip():
+            self.requested_game, self.alias = alias_store.pick(task.game)
         # 1 수집 결과
         self.raw_videos: List[Dict] = []
         self.keywords: List[Dict] = []
@@ -67,3 +69,22 @@ class Workspace:
                "detail": detail[:160], "ok": ok}
         self.trace.append(row)
         return row
+
+    # ── 저장·이어하기 (사람의 답을 기다리는 동안 프로그램을 꺼도 되도록) ──
+    _STATE = ("run_id", "raw_videos", "keywords", "aside_events", "videos", "normalized", "data_sources",
+              "warnings", "findings", "cache", "trace")
+
+    def save(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = dict({k: getattr(self, k) for k in self._STATE}, task=asdict(self.task))
+        path.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
+        path.chmod(0o600)  # 승인 양식 주소가 들어 있다
+        return path
+
+    @classmethod
+    def load(cls, path: Path, alias_store: AliasStore) -> "Workspace":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        ws = cls(BiliTask(**data["task"]), alias_store)
+        for k in cls._STATE:
+            setattr(ws, k, data[k])
+        return ws

@@ -54,7 +54,10 @@ class BiliReport:
     alias_candidates: List[Dict[str, Any]] = field(default_factory=list)  # 별칭 사전 추가 제안(사람 검토용)
     plan: Optional[Dict[str, Any]] = None  # 流水线设计 A 의 출력 = B 의 입력 (策划案 JSON)
     plan_validation: Optional[Dict[str, Any]] = None  # 규칙 검사 + 검토 에이전트 판정
+    playbook: Optional[Dict[str, Any]] = None  # 8 영상 해부: 고른 게임의 做法手册 (BILI_LIVE_DISSECT=1)
     performance: Optional[Dict[str, Any]] = None  # 6 성과 기록 (업로드·성과·가중치 보정안)
+    human_reviews: List[Dict[str, Any]] = field(default_factory=list)  # 7 사람 승인 기록 (주제·기획안)
+    resume_from: Optional[str] = None  # 사람의 답을 기다리며 멈췄을 때의 저장 파일 (main.py resume)
     agent_stages: Dict[str, Any] = field(default_factory=dict)  # 에이전트별 한 줄 요약 (기획안 12장 단계)
     run_id: str = ""
     data_sources: List[Dict[str, Any]] = field(default_factory=list)

@@ -1,0 +1,947 @@
+{
+  "id": "biliReviewSubmt1",
+  "name": "B站人工审批 · 提交与等待",
+  "nodes": [
+    {
+      "id": "接收审批请求",
+      "name": "接收审批请求",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "bili-review",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "b1e2f3a4-0001-4a6b-9c01-b11b110e0001",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "biliReviewAuth01",
+          "name": "B站人工审批密钥"
+        }
+      }
+    },
+    {
+      "id": "确保结果表存在",
+      "name": "确保结果表存在",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "bili_reviews",
+        "columns": {
+          "column": [
+            {
+              "name": "review_id",
+              "type": "string"
+            },
+            {
+              "name": "run_id",
+              "type": "string"
+            },
+            {
+              "name": "stage",
+              "type": "string"
+            },
+            {
+              "name": "digest",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "decision",
+              "type": "string"
+            },
+            {
+              "name": "comment",
+              "type": "string"
+            },
+            {
+              "name": "reviewer",
+              "type": "string"
+            },
+            {
+              "name": "decided_at",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "登记待审批",
+      "name": "登记待审批",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bili_reviews"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "review_id": "={{ $('接收审批请求').first().json.body.review_id }}",
+            "run_id": "={{ $('接收审批请求').first().json.body.run_id }}",
+            "stage": "={{ $('接收审批请求').first().json.body.stage }}",
+            "digest": "={{ $('接收审批请求').first().json.body.digest }}",
+            "status": "pending",
+            "decision": "",
+            "comment": "",
+            "reviewer": "",
+            "decided_at": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "review_id",
+              "displayName": "review_id",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "digest",
+              "displayName": "digest",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "decision",
+              "displayName": "decision",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reviewer",
+              "displayName": "reviewer",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "decided_at",
+              "displayName": "decided_at",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "返回表单地址",
+      "name": "返回表单地址",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "options": {},
+        "responseBody": "={{ JSON.stringify({ review_id: $('接收审批请求').first().json.body.review_id, form_url: $execution.resumeFormUrl }) }}"
+      }
+    },
+    {
+      "id": "保存审批结果",
+      "name": "保存审批结果",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1340,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bili_reviews"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json['决定'] ? 'decided' : 'expired' }}",
+            "decision": "={{ $json['决定'] || '' }}",
+            "comment": "={{ $json['意见'] || '' }}",
+            "reviewer": "={{ $json['审批人'] || '' }}",
+            "decided_at": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "review_id",
+              "displayName": "review_id",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "digest",
+              "displayName": "digest",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "decision",
+              "displayName": "decision",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "reviewer",
+              "displayName": "reviewer",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "decided_at",
+              "displayName": "decided_at",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {},
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "review_id",
+              "condition": "eq",
+              "keyValue": "={{ $('接收审批请求').first().json.body.review_id }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "按选项个数分流",
+      "name": "按选项个数分流",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 6,
+        "output": "={{ $('接收审批请求').first().json.body.choices.length - 1 }}"
+      }
+    },
+    {
+      "id": "等待人工审批（1 个选项）",
+      "name": "等待人工审批（1 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        -360
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1001"
+    },
+    {
+      "id": "等待人工审批（2 个选项）",
+      "name": "等待人工审批（2 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        -180
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[1] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1002"
+    },
+    {
+      "id": "等待人工审批（3 个选项）",
+      "name": "等待人工审批（3 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[1] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[2] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1003"
+    },
+    {
+      "id": "等待人工审批（4 个选项）",
+      "name": "等待人工审批（4 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        180
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[1] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[2] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[3] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1004"
+    },
+    {
+      "id": "等待人工审批（5 个选项）",
+      "name": "等待人工审批（5 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        360
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[1] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[2] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[3] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[4] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1005"
+    },
+    {
+      "id": "等待人工审批（6 个选项）",
+      "name": "等待人工审批（6 个选项）",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        540
+      ],
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "none",
+        "formTitle": "={{ $('接收审批请求').first().json.body.title }}",
+        "formDescription": "B站模块 · 人工审批",
+        "formFields": {
+          "values": [
+            {
+              "fieldType": "html",
+              "elementName": "content",
+              "html": "={{ $('接收审批请求').first().json.body.html }}"
+            },
+            {
+              "fieldLabel": "决定",
+              "fieldType": "radio",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[0] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[1] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[2] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[3] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[4] }}"
+                  },
+                  {
+                    "option": "={{ $('接收审批请求').first().json.body.choices[5] }}"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "意见",
+              "fieldType": "textarea",
+              "placeholder": "打回时必填：写清楚要改什么"
+            },
+            {
+              "fieldLabel": "审批人",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "你的名字"
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 72,
+        "resumeUnit": "hours",
+        "options": {
+          "appendAttribution": false,
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "已记录你的审批结果，可以关闭此页面。"
+            }
+          }
+        }
+      },
+      "webhookId": "b1e2f3a4-0002-4a6b-9c01-b11b110e1006"
+    }
+  ],
+  "connections": {
+    "接收审批请求": {
+      "main": [
+        [
+          {
+            "node": "确保结果表存在",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "确保结果表存在": {
+      "main": [
+        [
+          {
+            "node": "登记待审批",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "登记待审批": {
+      "main": [
+        [
+          {
+            "node": "返回表单地址",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "返回表单地址": {
+      "main": [
+        [
+          {
+            "node": "按选项个数分流",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "按选项个数分流": {
+      "main": [
+        [
+          {
+            "node": "等待人工审批（1 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待人工审批（2 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待人工审批（3 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待人工审批（4 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待人工审批（5 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待人工审批（6 个选项）",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（1 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（2 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（3 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（4 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（5 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待人工审批（6 个选项）": {
+      "main": [
+        [
+          {
+            "node": "保存审批结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {}
+}

@@ -1,4 +1,7 @@
-# Python 3.9 호환 (3.9 에서는 anthropic 0.x 최신판이 설치됨)
-anthropic>=0.125,<2
+# Python 3.10+ (LangGraph 1.2 요구). 로컬은 3.12 로 확인.
+# anthropic 은 Python 을 올리면서 1.x(호환 안 되는 변경)로 함께 올라가지 않도록 지금 버전에 고정한다.
+anthropic==0.125.0
+langgraph==1.2.25
+langgraph-checkpoint-sqlite==3.1.3
 python-dotenv>=1.0
 pytest>=8.0

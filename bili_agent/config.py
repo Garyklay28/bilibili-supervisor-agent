@@ -13,6 +13,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 SNAPSHOT_DIR = DATA_DIR / "snapshots"
 ASIDE_DIR = DATA_DIR / "aside"            # Aside 브라우저가 내보낸 CSV (1순위 데이터)
+# Aside 크롤러가 매일 결과를 쓰는 폴더. 지정하면 파일을 옮기지 않아도 실행할 때마다 가장 최근 결과를 그 자리에서 읽는다.
+ASIDE_SOURCE_DIR = os.getenv("BILI_ASIDE_SOURCE_DIR", "").strip()
 PERFORMANCE_DIR = DATA_DIR / "performance"  # 업로드 등록·성과 기록
 ASIDE_MAX_AGE_H = float(os.getenv("BILI_ASIDE_MAX_AGE_H", "48"))  # 이보다 오래된 Aside 파일은 공개 API 로 대체
 # 게시된 지 이 일수보다 오래된 영상은 '지금의 트렌드'가 아니므로 풀에서 뺀다.
@@ -24,14 +26,21 @@ PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
 # ── Claude ──────────────────────────────────────────────
 # 모든 에이전트가 같은 모델을 사용한다(팀 결정: Sonnet 5.5).
 MODEL = os.getenv("BILI_AGENT_MODEL", "claude-sonnet-5-5")
-MAX_TOKENS = int(os.getenv("BILI_AGENT_MAX_TOKENS", "8000"))
+MAX_TOKENS = int(os.getenv("BILI_AGENT_MAX_TOKENS", "32000"))
 # 안전 분류기가 요청을 거절(refusal)하면 서버 측에서 대체 모델로 자동 재시도한다.
 ENABLE_REFUSAL_FALLBACK = os.getenv("BILI_AGENT_FALLBACK", "1") == "1"
 # 슈퍼바이저 루프 / 워커 루프의 최대 반복 횟수(무한 루프 방지)
-SUPERVISOR_MAX_STEPS = int(os.getenv("BILI_SUPERVISOR_MAX_STEPS", "12"))  # 워커 7개 + 검증 루프 1회 + 여유
+SUPERVISOR_MAX_STEPS = int(os.getenv("BILI_SUPERVISOR_MAX_STEPS", "14"))  # 워커 8회(사람 승인 2회 포함) + 검증 루프 1회 + 여유
 WORKER_MAX_STEPS = int(os.getenv("BILI_WORKER_MAX_STEPS", "6"))
-# 비용 추정용 단가(USD / 100만 토큰, 입력·출력). 2026-11 Anthropic 공시 기준, 캐시 할인 미반영.
+# 비용 추정용 단가(USD / 100만 토큰, 입력·출력). 2026-11 Anthropic 공시 기준.
 PRICE_PER_MTOK = {"claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0), "claude-haiku-5-5": (0.10, 0.50)}
+CACHE_WRITE_X = 1.25  # 5분 캐시 쓰기 = 입력 단가의 1.25배
+CACHE_READ_X = {"claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}  # 캐시 읽기 배수. 표에 없는 모델은 0.1
+# 에이전트별 생각의 깊이(output_config.effort). 여기 없으면 모델 기본값(Sonnet 5.5 는 high).
+# 2026-12-03: 비용의 절반이 작성 담당의 출력이라 낮췄다. 품질 변화는 실제 실행으로 확인해야 한다.
+EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium"}
+# 덮어쓰기: BILI_EFFORT="plan_writer=high,analyst=low"
+EFFORT.update(dict(kv.strip().split("=", 1) for kv in os.getenv("BILI_EFFORT", "").split(",") if "=" in kv))
 
 # ── 빌리빌리 수집 ────────────────────────────────────────
 HTTP_TIMEOUT = float(os.getenv("BILI_HTTP_TIMEOUT", "10"))
@@ -39,6 +48,42 @@ HTTP_TIMEOUT = float(os.getenv("BILI_HTTP_TIMEOUT", "10"))
 REQUEST_INTERVAL = float(os.getenv("BILI_REQUEST_INTERVAL", "1.0"))
 POPULAR_PAGES = int(os.getenv("BILI_POPULAR_PAGES", "5"))  # 종합 인기 몇 페이지까지 볼지
 OFFLINE = os.getenv("BILI_OFFLINE", "0") == "1"  # 1이면 네트워크 없이 스냅샷만 사용
+
+# ── 8 실시간 수집·영상 해부 ───────────────────────────────
+# 켜면 기획안 앞에 '고른 게임의 최근 인기 영상을 Aside 로 수집 → 영상별 구조 해부 → 做法手册' 을 한다(Claude 비용 발생).
+LIVE_DISSECT = os.getenv("BILI_LIVE_DISSECT", "0") == "1"
+LIVE_DAYS = int(os.getenv("BILI_LIVE_DAYS", "14"))            # 검색 기간
+LIVE_WIDE_DAYS = int(os.getenv("BILI_LIVE_WIDE_DAYS", "30"))  # 관련 영상이 LIVE_MIN_VIDEOS 개 미만이면 이만큼 넓힌다
+LIVE_CANDIDATES = int(os.getenv("BILI_LIVE_CANDIDATES", "20"))
+LIVE_TAKE = int(os.getenv("BILI_LIVE_TAKE", "8"))             # 해부할 영상 수
+LIVE_MIN_VIDEOS = int(os.getenv("BILI_LIVE_MIN_VIDEOS", "5"))
+LIVE_MAX_DURATION_S = int(os.getenv("BILI_LIVE_MAX_DURATION_S", "3600"))  # 이보다 길면 생방송 다시보기로 보고 뺀다
+LIVE_CACHE_H = float(os.getenv("BILI_LIVE_CACHE_H", "6"))
+LIVE_INTERVAL_S = float(os.getenv("BILI_LIVE_INTERVAL_S", "2"))
+LIVE_TIMEOUT_S = int(os.getenv("BILI_LIVE_TIMEOUT_S", "120"))
+LIVE_DIR = ROOT_DIR / "outputs" / "live"
+
+# ── 5 기획안 루프 (LangGraph: 작성 → 硬标准 → 评审 → 사람) ────
+PLAN_MAX_DRAFTS = int(os.getenv("BILI_PLAN_MAX_DRAFTS", "3"))          # 첫 단계에서 쓰는 최대 원고 수
+PLAN_REWRITE_DRAFTS = int(os.getenv("BILI_PLAN_REWRITE_DRAFTS", "2"))  # 사람이 돌려보낼 때마다 더 쓰는 원고 수
+PLAN_MAX_REWRITES = int(os.getenv("BILI_PLAN_MAX_REWRITES", "2"))      # 돌려보내기 최대 횟수
+PLAN_BUDGET_USD = float(os.getenv("BILI_PLAN_BUDGET_USD", "2"))        # 작업 하나의 추정 비용이 이만큼이면 더 쓰지 않는다
+PLAN_RESEARCH = os.getenv("BILI_PLAN_RESEARCH", "1") == "1"            # 쓰기 전에 게임 사실을 웹에서 찾는다(원문 대조)
+RESEARCH_SEARCHES = int(os.getenv("BILI_RESEARCH_SEARCHES", "4"))      # web_search 는 1,000회에 $10 (2026-12 공시)
+RESEARCH_FETCHES = int(os.getenv("BILI_RESEARCH_FETCHES", "4"))        # web_fetch 는 읽은 글의 토큰 비용만
+RESEARCH_PAGE_TOKENS = int(os.getenv("BILI_RESEARCH_PAGE_TOKENS", "6000"))
+RESEARCH_MAX_STEPS = 5  # 위의 횟수 한도는 API 요청 하나마다 적용된다 → 요청 수도 묶어 둔다
+WEB_SEARCH_USD = 0.01
+PLAN_GRAPH_DB = ROOT_DIR / "outputs" / "plan_graph.sqlite"             # 사람을 기다리는 동안의 루프 상태
+
+# ── 7 사람 승인 (n8n) ─────────────────────────────────────
+# 켜면 주제 확인·기획안 최종 승인을 사람이 해야 다음으로 넘어간다. 끄면 기존 6개 에이전트 흐름 그대로.
+HUMAN_REVIEW = os.getenv("BILI_HUMAN_REVIEW", "0") == "1"
+REVIEW_URL = os.getenv("BILI_REVIEW_URL", "http://localhost:5678").rstrip("/")  # 로컬 → 클라우드 n8n 전환은 이 값만 바꾼다
+REVIEW_SECRET = os.getenv("BILI_REVIEW_SECRET", "")
+REVIEW_WAIT_MIN = float(os.getenv("BILI_REVIEW_WAIT_MIN", "30"))  # 이만큼 기다려도 답이 없으면 저장하고 멈춘다 (main.py resume)
+REVIEW_POLL_S = float(os.getenv("BILI_REVIEW_POLL_S", "5"))
+PENDING_DIR = ROOT_DIR / "outputs" / "pending"
 
 # ── Supabase (선택) ──────────────────────────────────────
 # 두 값이 모두 있으면 별칭 사전을 Supabase에서 읽고, 없으면 data/alias_dictionary.json 사용

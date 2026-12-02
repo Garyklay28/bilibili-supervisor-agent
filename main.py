@@ -6,7 +6,10 @@
   python main.py --intent title_check --title "【S16】BLG夺冠全过程复盘"
   python main.py --intent performance_review
   python main.py --intent trend_scan --dry-run             # API 키 없이 데이터 파이프라인만
+  python main.py live                                      # 게임 고르기 → 최근 인기 영상 실시간 수집 (무료, Aside 필요)
+  python main.py live --game 原神 --dissect                # + 영상 해부·做法手册 (Claude 비용 발생)
   python main.py register-upload --bvid BV1xx --report outputs/report_x.json   # 올린 영상을 기획안과 연결
+  python main.py resume --checkpoint outputs/pending/<run_id>.json   # 사람의 답을 기다리며 멈춘 실행을 이어서
 """
 import argparse
 import json
@@ -14,11 +17,16 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from bili_agent.agents.supervisor import BiliSupervisor
+from bili_agent.agents.loop import LLM
+from bili_agent.agents.supervisor import BiliSupervisor, usage_with_cost
+from bili_agent.agents.workers import w8_dissector
 from bili_agent.agents.workers.w6_performance import register_upload
 from bili_agent.contracts import INTENTS, BiliTask
-from bili_agent.tools import team_db
+from bili_agent.tools import live_crawl, metrics, playbook, team_db
+from bili_agent.tools.alias_store import TEMP_PREFIX
+from bili_agent.tools.aside_live import LiveError
 from bili_agent.tools.plan_rules import plan_to_markdown
+from bili_agent.workspace import Workspace
 
 
 def cmd_register(argv) -> int:
@@ -31,10 +39,87 @@ def cmd_register(argv) -> int:
     return 0
 
 
+def game_choices(sup: BiliSupervisor) -> list:
+    """오늘 데이터에 나온 게임을 점수순으로 (LLM 없음). 웹 화면의 게임 선택에도 같은 목록을 쓴다."""
+    sup.run_dry(BiliTask(intent="trend_scan"))
+    ws = sup.last_ws
+    active = {e["game_id"] for e in metrics.event_signals(ws.videos, ws.alias)}
+    active |= {g["game_id"] for e in ws.aside_events for g in ws.alias.find_in_text(e["name"])}
+    return [{"game_id": s["game_id"], "zh": s["game_zh"], "ko": s["game_ko"], "score": s["score"], "videos": s["videos_in_pool"],
+             "official_activity": s["game_id"] in active} for s in ws.cache.get("game_scores") or []]
+
+
+def cmd_live(argv) -> int:
+    ap = argparse.ArgumentParser(prog="main.py live", description="게임을 고르고 최근 인기 영상을 실시간으로 본다")
+    ap.add_argument("--list", action="store_true", help="고를 수 있는 게임 목록만 (JSON)")
+    ap.add_argument("--game", help="게임 이름. 없으면 목록에서 고른다(사전에 없는 이름도 됨)")
+    ap.add_argument("--refresh", action="store_true", help="저장된 결과(기본 6시간)를 쓰지 않고 다시 검색")
+    ap.add_argument("--dissect", action="store_true", help="영상을 해부해 做法手册 을 만든다 (Claude 비용 발생)")
+    a = ap.parse_args(argv)
+    sup, name = BiliSupervisor(), a.game
+    if a.list or not name:
+        games = game_choices(sup)
+        if a.list:
+            print(json.dumps(games, ensure_ascii=False, indent=1))
+            return 0
+        print("今天数据里的游戏（分数仅供排序参考，非播放量预测）：")
+        for i, g in enumerate(games, 1):
+            print("%2d. %s  分数 %.2f  视频 %d%s" % (i, g["zh"], g["score"], g["videos"], "  有官方活动" if g["official_activity"] else ""))
+        ans = input("输入序号，或直接输入别的游戏名：").strip()
+        name = games[int(ans) - 1]["zh"] if ans.isdecimal() and 0 < int(ans) <= len(games) else ans
+    if not name.strip():
+        print("没有选择游戏。")
+        return 1
+    ws = Workspace(BiliTask(intent="game_deep_dive", game=name), sup.alias)
+    game = ws.requested_game
+    if game["game_id"].startswith(TEMP_PREFIX):
+        print("「%s」不在别名词典里，这次只当搜索词用。" % game["zh"])
+    try:
+        found = live_crawl.find(game, ws.alias, refresh=a.refresh)
+        print("\n%s｜抓取 %s%s｜近 %d 天｜搜索到 %d 条，保留 %d 条%s" % (
+            game["zh"], found["fetched_at"], "（缓存）" if found["from_cache"] else "", found["days"], found["searched"],
+            len(found["candidates"]), "" if found["enough"] else "｜样本不足"))
+        for v in found["candidates"]:
+            print("  %s  播放 %-8d %4ds  %s｜%s" % (v["bvid"], v["view"], v["duration_sec"], v["author"], v["title"]))
+        for x in found["excluded"]:
+            print("  - 去掉 %s｜%s｜%s" % (x["bvid"], x["title"], x["reason"]))
+        if not a.dissect:
+            return 0
+        pb = w8_dissector.dissect(ws, LLM(), game)
+    except LiveError as exc:
+        print("실시간 수집 실패 [%s] %s" % (exc.kind, exc), file=sys.stderr)
+        return 2
+    if not pb["videos"]:
+        print("\n没有剖析成功的视频，不生成手册。", file=sys.stderr)
+        for w in ws.warnings:
+            print("! " + w, file=sys.stderr)
+        return 2
+    out = Path("outputs") / ("playbook_%s_%s" % (game["game_id"], ws.run_id))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.with_suffix(".json").write_text(json.dumps(pb, ensure_ascii=False, indent=2), encoding="utf-8")
+    out.with_name(out.name + "_trace.json").write_text(json.dumps({"usage": usage_with_cost(ws), "trace": ws.trace}, ensure_ascii=False, indent=1),
+                                                       encoding="utf-8")
+    out.with_suffix(".md").write_text(playbook.to_markdown(pb), encoding="utf-8")
+    u, short = usage_with_cost(ws), playbook.summary_markdown(pb["summary"])
+    out.with_name(out.name + "_summary.md").write_text(short, encoding="utf-8")
+    print("\n" + short)
+    print("完整手册: %s.md（剖析 %d 条，结论 %d 条）\nLLM %d 次, 输入 %d, 输出 %d, 约 $%s" % (
+        out, pb["stats"]["videos"], len(pb["conclusions"]), u["llm_calls"], u["input_tokens"], u["output_tokens"], u.get("estimated_cost_usd", "?")))
+    for w in ws.warnings:
+        print("! " + w)
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "live":
+        return cmd_live(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "register-upload":
         return cmd_register(sys.argv[2:])
-    ap = argparse.ArgumentParser(description="빌리빌리 서브 슈퍼바이저 (수직 구조, 에이전트 6개)")
+    resume = len(sys.argv) > 1 and sys.argv[1] == "resume"
+    argv = sys.argv[2:] if resume else sys.argv[1:]
+    ap = argparse.ArgumentParser(description="빌리빌리 서브 슈퍼바이저 (수직 구조, 에이전트 6개 + 사람 승인)")
+    if resume:
+        ap.add_argument("--checkpoint", required=True, help="outputs/pending/<run_id>.json")
     ap.add_argument("--intent", choices=INTENTS, default="trend_scan")
     ap.add_argument("--game", help="게임 이름(한·중·영)")
     ap.add_argument("--title", help="title_check 용 중국어 제목")
@@ -43,11 +128,14 @@ def main() -> int:
     ap.add_argument("--db-export", action="store_true", help="팀 공용 DB(13장) 행을 JSON 으로 저장")
     ap.add_argument("--db-push", action="store_true", help="팀 공용 DB 에 upsert (SUPABASE_URL·SERVICE_ROLE_KEY 필요)")
     ap.add_argument("--out", help="보고서 JSON 저장 경로(기본: outputs/report_<시각>.json)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    task = BiliTask(intent=args.intent, game=args.game, user_title=args.title, period_days=args.days)
     sup = BiliSupervisor()
-    report = sup.run_dry(task) if args.dry_run else sup.run(task)
+    if resume:
+        report = sup.resume(Path(args.checkpoint))
+    else:
+        task = BiliTask(intent=args.intent, game=args.game, user_title=args.title, period_days=args.days)
+        report = sup.run_dry(task) if args.dry_run else sup.run(task)
     data = report.to_dict()
 
     print("\n=== 에이전트 실행 기록 ===")
@@ -73,6 +161,11 @@ def main() -> int:
         stem.with_suffix(".json").write_text(json.dumps(data["plan"], ensure_ascii=False, indent=2), encoding="utf-8")
         stem.with_suffix(".md").write_text(plan_to_markdown(data["plan"], data.get("plan_validation")), encoding="utf-8")
         print("策划案 저장: %s.json / .md (status=%s)" % (stem, data["plan"].get("status")))
+    if data.get("playbook"):
+        pb_md = out.with_name(out.stem + "_playbook.md")
+        pb_md.write_text(playbook.to_markdown(data["playbook"]), encoding="utf-8")
+        out.with_name(out.stem + "_playbook_summary.md").write_text(playbook.summary_markdown(data["playbook"]["summary"]), encoding="utf-8")
+        print("做法手册 저장: %s (요약: *_playbook_summary.md)" % pb_md)
     if args.db_export or args.db_push:
         rows = team_db.build_rows(sup.last_ws, data)
         counts = team_db.export(rows, out.with_name(out.stem + "_db_rows.json"))

@@ -103,6 +103,10 @@ def h_lookup_evidence(ws: Workspace, keyword: Optional[str] = None, mission_id: 
                 rows.append(row)
         out["videos"] = sorted(rows, key=lambda r: -r["view"])[:10]
         out["found"] = len(rows)
+        pb = ws.cache.get("playbook")  # 8 해부가 실시간으로 본 영상도 같은 곳에서 확인할 수 있게
+        if pb:
+            out["playbook_videos"] = [{"bvid": v["bvid"], "title": v["title"], "metrics": v["metrics"]} for v in pb["videos"]
+                                      if keyword.lower() in (v["bvid"] + " " + v["title"] + " " + " ".join(v["tags"])).lower()][:10]
     if mission_id is not None:
         out["activity"] = [e for e in metrics.event_signals(pool, ws.alias) if e["mission_id"] == int(mission_id)]
     return out

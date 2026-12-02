@@ -41,6 +41,7 @@ def alias():
 def no_net(monkeypatch, tmp_path):
     """네트워크·실제 데이터 폴더를 쓰지 않도록 격리."""
     monkeypatch.setattr(config, "ASIDE_DIR", tmp_path / "aside")
+    monkeypatch.setattr(config, "ASIDE_SOURCE_DIR", "")
     monkeypatch.setattr(config, "PERFORMANCE_DIR", tmp_path / "performance")
     monkeypatch.setattr(bilibili_api, "fetch_popular_game_videos",
                         lambda pages=None: {"videos": [dict(v) for v in VIDEOS], "origin": "live"})
@@ -154,6 +155,38 @@ def _aside_json(pubdates):
                         "tags": ["鸣潮"], "engagement_rate": 15.03} for i, p in enumerate(pubdates)]}
 
 
+def _put_json(folder, name, bvid=None, text=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    data = _aside_json([time.strftime("%Y-%m-%d %H:%M")])
+    if bvid:
+        data["videos"][0]["bvid"] = bvid
+    (folder / name).write_text(text if text is not None else json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def test_crawler_folder_is_read_in_place(no_net, monkeypatch):
+    # 매일 파일을 손으로 옮기지 않아도 크롤러 폴더의 최신 파일을 쓴다
+    src = no_net / "crawler"
+    monkeypatch.setattr(config, "ASIDE_SOURCE_DIR", str(src))
+    _put_json(src, "bilibili_2026-12-02.json", "BVnew")
+    _put_json(config.ASIDE_DIR, "bilibili_2026-11-25.json", "BVold")  # 나중에 썼어도 날짜가 오래된 파일
+    _put_json(src, "bilibili_2026-12-02_全站.json", "BVall")          # 범위가 다른 파일은 보지 않는다
+    assert aside_import.load_json()["videos"][0]["bvid"] == "BVnew"
+
+
+@pytest.mark.parametrize("text", ['{"videos": [', '{"videos": []}', "[]"])
+def test_broken_or_empty_crawl_falls_back_to_previous_day(no_net, monkeypatch, text):
+    src = no_net / "crawler"
+    monkeypatch.setattr(config, "ASIDE_SOURCE_DIR", str(src))
+    _put_json(src, "bilibili_2026-12-01.json", "BVok")
+    _put_json(src, "bilibili_2026-12-02.json", text=text)
+    assert aside_import.load_json()["file"] == "bilibili_2026-12-01.json"
+
+
+def test_missing_crawler_folder_is_not_an_error(no_net, monkeypatch):
+    monkeypatch.setattr(config, "ASIDE_SOURCE_DIR", str(no_net / "nowhere"))
+    assert aside_import.load_json() is None
+
+
 def test_aside_json_and_old_videos_dropped(no_net, alias):
     # 실제 Aside 수집(2026-11-25) 형식. '游戏区排行榜' 은 2025-04 에 멈춘 목록이라 오래된 영상은 빠져야 한다
     recent = time.strftime("%Y-%m-%d %H:%M", time.gmtime(NOW - 3600 * 20))
@@ -182,11 +215,13 @@ def test_normalizer_uses_tags(no_net, alias):
 
 
 def test_six_agents_match_figma_chapter_12():
-    assert [s.stage.split()[0] for s in WORKERS.values()] == ["1", "2", "3", "4", "5", "6"]
+    # 기획안 12장의 6개 + 7 사람 승인 + 8 영상 해부
+    assert [s.stage.split()[0] for s in WORKERS.values()] == ["1", "2", "3", "4", "5", "6", "7", "8"]
+    assert WORKERS["human_review"].uses_llm is False and not WORKERS["human_review"].tools  # 승인은 LLM 이 못 한다
     assert WORKERS["scorer"].uses_llm is False                         # 3 점수화: 코드만
     chain = {n: s.requires for n, s in WORKERS.items()}
     assert chain == {"collector": None, "normalizer": "collector", "scorer": "normalizer",
-                     "analyst": "scorer", "planner": "analyst", "performance": None}
+                     "analyst": "scorer", "planner": "analyst", "performance": None, "human_review": "analyst", "dissector": "analyst"}
 
 
 def test_dry_run_report_and_db_rows(no_net, alias):

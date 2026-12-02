@@ -4,9 +4,9 @@
 
 - 기획안(Figma): 08장 빌리빌리 모드 *"이벤트 중심 + 커뮤니티 반응"*, 12장 「에이전트 6개 구조도」, 13장 「데이터베이스 설계」
 - 담당: 곽우화 (빌리빌리 파트 전체) · 팀 저장소: [game-inspiration-platform](https://github.com/Garyklay28/game-inspiration-platform)
-- 언어: Python 3.9+ / Claude API (Anthropic 공식 Python SDK, tool use 루프 직접 구현, 모델 `claude-sonnet-5-5`)
+- 언어: Python 3.10+ (3.12 로 확인) / Claude API (Anthropic 공식 Python SDK, tool use 루프 직접 구현, 모델 `claude-sonnet-5-5`) / 5 기획안 구간만 LangGraph
 
-## 구조: 수직(계층형 Supervisor) + 에이전트 6개
+## 구조: 수직(계층형 Supervisor) + 에이전트 6개 + 사람 승인 + 영상 해부
 
 ```
 팀 총괄 슈퍼바이저 ──BiliTask──▶ 빌리빌리 서브 슈퍼바이저 (Claude)
@@ -15,13 +15,15 @@
                                        ├─▶ 2 정규화      normalizer   별칭 통일(제목+화제 태그) · 별칭 후보 제안
                                        ├─▶ 3 점수화      scorer       Score_bili (코드만, LLM 없음)
                                        ├─▶ 4 분석        analyst      이벤트·핫키워드·반응률·길이·제목·해외 트렌드 카드
-                                       ├─▶ 5 기획안      planner      작성 → 규칙 검사(코드) → 검토, 실패 시 1회 수정
-                                       └─▶ 6 성과 기록   performance  업로드 성과 해석 · 가중치 보정안(적용은 사람)
+                                       ├─▶ 5 기획안      planner      资料(웹 검색·원문 대조) → 작성 ⇄ 硬标准(코드) ⇄ 评审 반복 → 사람 (LangGraph)
+                                       ├─▶ 6 성과 기록   performance  업로드 성과 해석 · 가중치 보정안(적용은 사람)
+                                       ├─▶ 7 사람 승인   human_review 주제 확인(게임을 안 골랐을 때만) · 기획안 승인, LLM 없음 · n8n
+                                       └─▶ 8 영상 해부   dissector    고른 게임의 최근 인기 영상 실시간 수집 → 해부 → 做法手册 (5 앞)
                               공유 작업 공간 ──▶ 팀 공용 DB (13장 테이블, platform='bilibili')
 ```
 
 수직 구조를 고른 이유(수평 구조와 비교), 에이전트별 코드·프롬프트·도구·DB 대응표, Aside 데이터 흐름, 가드레일은
-**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (8개, 한국어).
+**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (9개, 한국어).
 
 | 단계 | 코드 | 프롬프트 |
 |---|---|---|
@@ -30,12 +32,18 @@
 | 2 정규화 | `w2_normalizer.py` | `w2_normalizer.md` |
 | 3 점수화 | `w3_scorer.py` | — (코드만) |
 | 4 분석 | `w4_analyst.py` | `w4_analyst.md` |
-| 5 기획안 | `w5_planner.py` | `w5_plan_writer.md`, `w5_plan_reviewer.md` |
+| 5 기획안 | `w5_planner.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
 | 6 성과 기록 | `w6_performance.py` | `w6_performance.md` |
+| 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | — (LLM 없음) |
+| 8 영상 해부 | `w8_dissector.py`, `tools/aside_live.py`, `tools/live_crawl.py`, `tools/playbook.py` | `w8_dissector.md`, `w8_playbook.md` |
 
 ## 데이터: Aside 브라우저
 
-빌리빌리 랭킹·영상 상세 API 는 일반 요청에 봇 차단(-352/412)이 걸립니다. 그래서 사용자가 **Aside 브라우저**로 빌리빌리를 수집해 CSV 로 내보내고, 수집 에이전트가 그 CSV 를 1순위로 읽습니다.
+빌리빌리 랭킹·영상 상세 API 는 일반 요청에 봇 차단(-352/412)이 걸립니다. 그래서 **Aside 브라우저**에서 매일 도는 크롤러의 결과를 수집 에이전트가 1순위로 읽습니다.
+
+**자동 (권장)** — `.env` 의 `BILI_ASIDE_SOURCE_DIR` 에 Aside 크롤러의 output 폴더를 적으면, 실행할 때마다 가장 최근 `bilibili_YYYY-MM-DD.json` 을 그 자리에서 읽습니다. 파일을 옮기지 않아도 됩니다. 깨졌거나 비어 있는 파일은 건너뛰고 전날 파일을 씁니다.
+
+**수동 (CSV)**
 
 1. Aside 에서 빌리빌리를 열고 영상(반응률·제목·길이·태그), 핫키워드, 공식 활동, (업로드 후) 성과를 CSV 로 내보낸다.
 2. 파일을 `data/aside/` 에 둔다: `*videos*.csv`, `*hot_keyword*.csv`, `*event*.csv`, `*performance*.csv`
@@ -51,6 +59,8 @@ pip install -r requirements.txt
 cp .env.example .env        # ANTHROPIC_API_KEY 입력
 ```
 
+프로젝트가 iCloud 로 동기화되는 폴더(데스크탑 등)에 있으면 가상환경은 그 밖에 만들고 `.venv` 를 링크로 두세요(`python3.12 -m venv ~/.venvs/bili && ln -s ~/.venvs/bili .venv`). iCloud 가 환경 파일을 옮기거나 비웁니다.
+
 ```bash
 python main.py --intent trend_scan --dry-run                      # LLM 없이 1~4단계 데이터 파이프라인 (무료)
 python main.py --intent game_deep_dive --game 英雄联盟 --db-export  # 6단계 에이전트 실행 + 팀 DB 행 저장
@@ -60,6 +70,29 @@ python main.py register-upload --bvid BV1xx --report outputs/report_x.json   # �
 python main.py --intent performance_review                        # 6 성과 기록
 python -m pytest -q                                               # 오프라인 테스트 (가짜 LLM)
 ```
+
+### 게임 고르기 → 실시간 수집 → 做法手册
+
+```bash
+python main.py live                          # 오늘 나온 게임에서 고르거나 직접 입력 → 최근 인기 영상 수집·거르기 (무료)
+python main.py live --list                   # 고를 수 있는 게임 목록 JSON
+python main.py live --game 原神 --dissect    # + 영상 8개 해부, outputs/playbook_*.md (Claude 비용 발생)
+```
+
+- 사용자에게 보여 줄 것은 `*_summary.md` (한 화면: 숫자 3개 · 做法 최대 4개 · 참고 영상 3개, 코드가 고름). 전체 `playbook_*.md` 는 기획안 작성과 근거 확인용입니다.
+- Aside 앱이 켜져 있고 그 안에서 빌리빌리에 로그인돼 있어야 자막을 읽습니다. 같은 게임은 6시간 동안 다시 검색하지 않습니다.
+- 영상 페이지를 실제로 여는 것이라 **로그인한 계정의 시청 기록에 남습니다**.
+- `.env` 의 `BILI_LIVE_DISSECT=1` 이면 기획안을 쓰기 전에 슈퍼바이저가 이 단계를 자동으로 합니다(기본 꺼짐). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-2.
+
+### 사람 승인 (n8n)
+
+```bash
+bash n8n/setup_local.sh      # 로컬 n8n(~/n8n, Docker)에 워크플로 2개를 넣고 켠다. 비밀값은 .env 에 자동 생성
+python main.py --intent trend_scan                                # 주제 확인·기획안 승인 때 콘솔에 양식 주소가 나온다
+python main.py resume --checkpoint outputs/pending/<run_id>.json  # 답이 늦어 멈춘 실행을 이어서
+```
+
+`.env` 의 `BILI_HUMAN_REVIEW=0` 이면 꺼진다(기존 6개 에이전트 흐름). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-1.
 
 ### 에이전트별 데모 (1차 결과물)
 

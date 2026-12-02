@@ -1,0 +1,176 @@
+{
+  "id": "biliReviewStats1",
+  "name": "B站人工审批 · 查询结果",
+  "nodes": [
+    {
+      "id": "查询请求",
+      "name": "查询请求",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "bili-review-status",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "b1e2f3a4-0003-4a6b-9c01-b11b110e0003",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "biliReviewAuth01",
+          "name": "B站人工审批密钥"
+        }
+      }
+    },
+    {
+      "id": "确保结果表存在",
+      "name": "确保结果表存在",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "bili_reviews",
+        "columns": {
+          "column": [
+            {
+              "name": "review_id",
+              "type": "string"
+            },
+            {
+              "name": "run_id",
+              "type": "string"
+            },
+            {
+              "name": "stage",
+              "type": "string"
+            },
+            {
+              "name": "digest",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "decision",
+              "type": "string"
+            },
+            {
+              "name": "comment",
+              "type": "string"
+            },
+            {
+              "name": "reviewer",
+              "type": "string"
+            },
+            {
+              "name": "decided_at",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "读取结果",
+      "name": "读取结果",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "bili_reviews"
+        },
+        "matchType": "allConditions",
+        "returnAll": false,
+        "limit": 1,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "review_id",
+              "condition": "eq",
+              "keyValue": "={{ $('查询请求').first().json.query.review_id || '-' }}"
+            }
+          ]
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "返回结果",
+      "name": "返回结果",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "options": {},
+        "responseBody": "={{ JSON.stringify($json.review_id ? { review_id: $json.review_id, stage: $json.stage, digest: $json.digest, status: $json.status, decision: $json.decision, comment: $json.comment, reviewer: $json.reviewer, decided_at: $json.decided_at } : { status: 'not_found' }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "查询请求": {
+      "main": [
+        [
+          {
+            "node": "确保结果表存在",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "确保结果表存在": {
+      "main": [
+        [
+          {
+            "node": "读取结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "读取结果": {
+      "main": [
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {}
+}

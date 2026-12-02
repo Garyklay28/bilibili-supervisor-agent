@@ -3,11 +3,14 @@
 SUPABASE_URL / SUPABASE_KEY 가 설정되어 있으면 팀 공용 DB(기획안 13장)의 games·game_aliases 테이블을 읽고,
 없으면 data/alias_dictionary.json 을 쓴다. 두 구현은 같은 인터페이스(resolve / find_in_text)를 가진다.
 """
+import hashlib
 import json
 import urllib.request
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .. import config
+
+TEMP_PREFIX = "custom_"  # 별칭 사전에 없는, 이번 실행에서만 쓰는 게임
 
 
 class AliasStore:
@@ -24,6 +27,20 @@ class AliasStore:
             return cls(_load_from_supabase())
         with open(config.DATA_DIR / "alias_dictionary.json", encoding="utf-8") as f:
             return cls(json.load(f)["games"])
+
+    def with_game(self, game: Dict) -> "AliasStore":
+        """이번 실행에서만 게임 하나를 더한 사전(원본은 그대로)."""
+        return AliasStore(self.games + [game])
+
+    def pick(self, name: str) -> Tuple[Dict, "AliasStore"]:
+        """사용자가 고른 게임. 사전에 없으면 그 이름을 이번 실행의 임시 게임(custom_…)으로 쓴다. 사전 추가는 사람이 한다."""
+        game = self.resolve(name) or next(iter(self.find_in_text(name)), None)
+        if game:
+            return game, self
+        name = " ".join(name.split())[:40]
+        game = {"game_id": TEMP_PREFIX + hashlib.sha1(name.encode("utf-8")).hexdigest()[:8],
+                "zh": name, "ko": name, "en": name, "aliases": []}
+        return game, self.with_game(game)
 
     def resolve(self, name: str) -> Optional[Dict]:
         """임의 표기 → 표준 게임 레코드. 정확히 일치하는 별칭이 없으면 None."""

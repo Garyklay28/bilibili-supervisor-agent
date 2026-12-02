@@ -6,7 +6,7 @@ LLM validator 는 이 규칙 검사 결과를 보고 의미 수준의 문제를 
 import re
 from typing import Dict, List, Optional
 
-PLAN_SCHEMA_VERSION = "plan-v1"
+PLAN_SCHEMA_VERSION = "plan-v2"  # plan-v1 의 필드는 모두 그대로 두고 새 필드만 더했다
 
 # 流水线设计 문서의 4개 내용 유형
 CONTENT_TYPES = ["攻略", "实况", "分析", "评测"]
@@ -121,6 +121,17 @@ def check_plan(plan: Dict, require_activity_tag: bool = False) -> Dict:
     return {"passed": not errors, "errors": errors, "warnings": warnings}
 
 
+def fact_source(f: Dict) -> str:
+    return "%s 原文「%s」" % (f["url"], f.get("quote")) if f.get("url") else "%s：%s" % (f.get("source_kind"), f.get("source_ref"))
+
+
+def minor_notes(validation: Dict) -> List[str]:
+    """통과에 영향을 주지 않는 것: 评审 의 小细节 + 分镜 提醒."""
+    return list((validation.get("reviewer") or {}).get("minor") or []) + [
+        "%s：%s" % (w.get("location") or w.get("field"), w.get("problem")) for part in ("rule_check", "storyboard")
+        for w in (validation.get(part) or {}).get("warnings") or []]
+
+
 def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
     """策划案 JSON → 团队共享用 Markdown (LLM 미사용)."""
     L = ["# 策划案 %s" % plan.get("plan_id", ""), "",
@@ -135,6 +146,8 @@ def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
         L.append("| 官方活动 ID | %s |" % ex["activity_mission_id"])
     if ex.get("tags_zh"):
         L.append("| 标签 | %s |" % " / ".join(ex["tags_zh"]))
+    if plan.get("audience_promise_zh"):
+        L.append("| 给谁看、得到什么 | %s |" % plan["audience_promise_zh"])
     L += ["", "## 选题依据", plan.get("rationale_zh", ""), "", "## 开场钩子（3 种）"]
     for h in plan.get("hooks", []):
         mark = " ✅ 采用" if h.get("type") == plan.get("selected_hook") else ""
@@ -143,6 +156,22 @@ def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
     for s in plan.get("script_sections", []):
         L.append("| %s | %s–%ss | %s |" % (s.get("section"), s.get("start_sec"), s.get("end_sec"),
                                          str(s.get("points_zh", "")).replace("\n", " ")))
+    cell = lambda x: str("" if x is None else x).replace("|", "/").replace("\n", " ")  # noqa: E731
+    if plan.get("shots"):
+        L += ["", "## 分镜表", "| 镜头 | 时间 | 画面 | 景别/录屏位置 | 台词 | 屏幕文字 | 音效/BGM | 素材 | 事实 |", "|---|---|---|---|---|---|---|---|---|"]
+        for s in plan["shots"]:
+            L.append("| %s | %s–%ss | %s | %s | %s | %s | %s | %s | %s |" % tuple(cell(x) for x in (
+                s.get("no"), s.get("start_sec"), s.get("end_sec"), s.get("visual_zh"), s.get("framing_zh"), s.get("line_zh"),
+                s.get("screen_text_zh"), s.get("audio_zh"), s.get("source"), "、".join(str(f) for f in s.get("fact_ids") or []))))
+    for title, rows in (
+            ("互动设计", ["%s：%s" % (p.get("kind"), p.get("line_zh")) for p in plan.get("interaction_points") or []]),
+            ("参考视频", ["[%s](https://www.bilibili.com/video/%s/)｜学：%s｜不照搬：%s" % (r.get("bvid"), r.get("bvid"), r.get("learned_zh"), r.get("not_copied_zh"))
+                      for r in plan.get("reference_videos") or []]),
+            ("事实和出处", ["%s：%s（%s）" % (f.get("id"), f.get("claim_zh"), fact_source(f)) for f in plan.get("facts") or []]),
+            ("素材清单", ["%s｜%s｜%s" % (a.get("asset_zh"), a.get("source"), a.get("how_to_get_zh")) for a in plan.get("assets_needed") or []]),
+            ("AI 声明", [plan["ai_use"]["disclosure_zh"]] if (plan.get("ai_use") or {}).get("disclosure_zh") else [])):
+        if rows:
+            L += ["", "## " + title] + ["- " + r for r in rows]
     L += ["", "## 标题候选"] + ["%d. %s" % (i + 1, t) for i, t in enumerate(plan.get("titles", []))]
     tb = plan.get("thumbnail_brief") or {}
     L += ["", "## 缩略图 brief", "- 比例：%s" % tb.get("aspect_ratio"), "- 文案：%s" % tb.get("text_zh"),
@@ -152,10 +181,17 @@ def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
     if validation:
         L += ["", "## 校验结果", "- 规则检查：%s" % ("通过" if validation.get("rule_check", {}).get("passed") else "未通过")]
         for e in validation.get("rule_check", {}).get("errors", []):
-            L.append("  - ❌ %s：%s" % (e["field"], e["problem"]))
+            L.append("  - ❌ %s%s：%s" % ("%s " % e["code"] if e.get("code") else "", e.get("location") or e["field"], e["problem"]))
+        for e in (validation.get("storyboard") or {}).get("errors", []):
+            L.append("- ❌ 分镜必须改：%s %s" % (e.get("location"), e["problem"]))
         if validation.get("reviewer"):
             r = validation["reviewer"]
-            L.append("- 审核意见：%s" % ("通过" if r.get("passed") else "需修改"))
+            L.append("- 审核意见：%s" % ("未评审" if r.get("passed") is None else "通过" if r["passed"] else "需修改"))
+            for s in r.get("scores") or []:
+                L.append("  - %s：%s — %s" % (s["name"], "无效" if s["score"] is None else "%s 分" % s["score"], s.get("reason_zh") or ""))
             for i in r.get("issues", []):
                 L.append("  - %s：%s" % (i.get("field"), i.get("problem")))
+        small = minor_notes(validation)
+        if small:
+            L += ["- 小细节（不影响通过，拍的时候参考）："] + ["  - %s" % m for m in small]
     return "\n".join(L) + "\n"
