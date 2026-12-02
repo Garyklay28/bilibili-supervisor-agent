@@ -23,7 +23,7 @@
 ```
 
 수직 구조를 고른 이유(수평 구조와 비교), 에이전트별 코드·프롬프트·도구·DB 대응표, Aside 데이터 흐름, 가드레일은
-**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (9개, 한국어).
+**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (11개, 한국어).
 
 | 단계 | 코드 | 프롬프트 |
 |---|---|---|
@@ -32,7 +32,7 @@
 | 2 정규화 | `w2_normalizer.py` | `w2_normalizer.md` |
 | 3 점수화 | `w3_scorer.py` | — (코드만) |
 | 4 분석 | `w4_analyst.py` | `w4_analyst.md` |
-| 5 기획안 | `w5_planner.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
+| 5 기획안 | `w5_planner.py`, `w5_researcher.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_researcher.md`, `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
 | 6 성과 기록 | `w6_performance.py` | `w6_performance.md` |
 | 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | — (LLM 없음) |
 | 8 영상 해부 | `w8_dissector.py`, `tools/aside_live.py`, `tools/live_crawl.py`, `tools/playbook.py` | `w8_dissector.md`, `w8_playbook.md` |
