@@ -2,6 +2,10 @@
 
 단계 안의 흐름 (코드가 순서를 강제):
   live_crawl(코드: 검색·거르기·상세) → video_dissector(LLM, 영상 하나씩) → 코드 검사 → playbook_writer(LLM, 1회) → 코드 검사
+  → (켜져 있으면) wiki 에 共性·单例 누적 (코드). playbook_writer 는 이미 쌓인 결론과 번호를 보고, 같은 것이면 same_as 로 그 번호를 댄다.
+    같은 주제에서 반대 방향인 做法이면 alternative_to 로 '둘 중 하나' 를 표시한다.
+- 영상별 해부 결과는 DISSECT_CACHE_DAYS 동안 다시 쓴다(outputs/live/dissections/). 인기 영상이 모두 해부한 적 있는 것이면
+  LLM 을 부르지 않고 wiki 의 결론을 쓴다(근거 영상이 아직 인기 목록에 있다는 것만 wiki 에 기록).
 - A 档: 중국어 자막이 있음 → 구간·개장·상호작용을 자막 시각과 원문으로 인용. 인용이 자막에 없으면 거부한다.
 - B 档: 자막이 없음 → 제목·표지·설명·길이·첫 화면만. 대사와 흐름은 추측하지 않는다(segments 를 비우게 강제).
 - 게임과 관련 없다고 판정한 영상은 빼고 다음 후보로 넘어간다.
@@ -10,10 +14,11 @@ Aside 가 없거나 막히면 지어내지 않고 실패로 남긴다(기획안�
 """
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from ... import config
-from ...tools import aside_live, live_crawl, metrics, plan_rules, playbook
+from ...tools import aside_live, live_crawl, metrics, plan_rules, playbook, wiki
 from ...tools.aside_live import LiveError
 from ...workspace import Workspace
 from ..base import WorkerSpec, submit
@@ -50,7 +55,9 @@ DISSECT_SUBMIT = submit({
 
 PLAYBOOK_SUBMIT = submit({"conclusions": {"type": "array", "items": {"type": "object", "properties": {
     "topic": {"type": "string", "enum": playbook.TOPICS}, "statement_zh": {"type": "string"},
-    "how_to_use_zh": {"type": "string"}, "support_bvids": {"type": "array", "items": {"type": "string"}}},
+    "how_to_use_zh": {"type": "string"}, "support_bvids": {"type": "array", "items": {"type": "string"}},
+    "same_as": {"type": "string", "description": "<wiki_existing> 의 결론과 같은 做法이면 그 id(c001 등). 새 결론이면 비운다"},
+    "alternative_to": {"type": "string", "description": "같은 주제의 기존 결론과 반대 방향(둘 중 하나만 쓸 수 있음)이면 그 id"}},
     "required": ["topic", "statement_zh", "support_bvids"]}}}, ["conclusions"])
 
 DISSECTOR = WorkerSpec(name="video_dissector", stage="8 영상 해부 · 개별", db_tables=[], prompt_file="w8_dissector.md",
@@ -196,6 +203,36 @@ def _api_down(ws: Workspace) -> bool:
     return bool(ws.trace and any(r["event"] == "api_error" for r in ws.trace[-3:]))
 
 
+def _cache_path(game: Dict, bvid: str):
+    return config.LIVE_DIR / "dissections" / re.sub(r"[^a-z0-9_]", "_", game["game_id"].lower()) / ("%s.json" % re.sub(r"[^A-Za-z0-9]", "", bvid))
+
+
+def cached_dissection(game: Dict, bvid: str) -> Optional[Dict]:
+    """이 게임으로 해부한 적 있는 영상(관련 없음 판정 포함). 오래됐으면 None."""
+    p = _cache_path(game, bvid)
+    try:
+        if time.time() - p.stat().st_mtime > config.DISSECT_CACHE_DAYS * 86400:
+            return None
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _save_dissection(game: Dict, bvid: str, entry: Dict) -> None:
+    p = _cache_path(game, bvid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+
+
+def _from_wiki(game: Dict, hot: List[str]) -> List[Dict]:
+    """새 영상이 없을 때 手册 결론 대신 쓸 wiki 결론(过期 제외). 근거 영상은 이번 인기 목록에 있는 것만 보인다."""
+    page = wiki.load(game["game_id"]) or {"conclusions": []}
+    keep = {c["id"] for c in (wiki.for_planner(game["game_id"], limit=999) or {}).get("conclusions", [])}
+    return [{"topic": c["topic"], "statement_zh": c["statement_zh"], "how_to_use_zh": c["how_to_use_zh"], "level": wiki.level(c),
+             "support_bvids": [s["bvid"] for s in c["support"] if s["bvid"] in hot] or [s["bvid"] for s in c["support"]], "wiki_id": c["id"]}
+            for c in page["conclusions"] if c["id"] in keep]
+
+
 def dissect(ws: Workspace, llm, game: Dict) -> Dict:
     """수집 → 해부 → 手册. LiveError 는 부른 쪽이 처리한다."""
     found = live_crawl.find(game, ws.alias)
@@ -203,9 +240,16 @@ def dissect(ws: Workspace, llm, game: Dict) -> Dict:
         game["zh"], found["searched"], len(found["candidates"]), found["days"], ", 캐시" if found["from_cache"] else ""))
     done: List[Dict] = []
     skipped = [{"bvid": x["bvid"], "title": x["title"], "reason": x["reason"]} for x in found["excluded"]]
+    reused = 0
     for c in found["candidates"]:
         if len(done) >= config.LIVE_TAKE:
             break
+        old = cached_dissection(game, c["bvid"])
+        if old:  # 해부한 적 있는 영상: LLM 을 다시 부르지 않는다
+            reused += 1
+            (done.append(dict(old["entry"], cached_at=old["at"])) if old.get("entry")
+             else skipped.append({"bvid": c["bvid"], "title": c["title"], "reason": old["skipped_reason"]}))
+            continue
         try:
             d = live_crawl.get_detail(found, c["bvid"])
         except LiveError as exc:
@@ -221,7 +265,9 @@ def dissect(ws: Workspace, llm, game: Dict) -> Dict:
                 break
             continue
         if not r["relevant"]:
-            skipped.append({"bvid": d["bvid"], "title": d["title"], "reason": "内容和游戏无关：" + r.get("relevance_reason_zh", "")})
+            why = "内容和游戏无关：" + r.get("relevance_reason_zh", "")
+            skipped.append({"bvid": d["bvid"], "title": d["title"], "reason": why})
+            _save_dissection(game, d["bvid"], {"at": found["fetched_at"], "skipped_reason": why})
             continue
         r = coerce(r)
         cut = drop_unverified(d, r)
@@ -233,19 +279,32 @@ def dissect(ws: Workspace, llm, game: Dict) -> Dict:
                          metrics={**{k: d[k] for k in ("view", "like", "coin", "favorite", "share", "reply", "danmaku",
                                                        "duration_sec", "pubdate", "mission_id")},
                                   "engagement_rate_pct": round(100 * e["engagement_rate"], 2)}))
+        _save_dissection(game, d["bvid"], {"at": found["fetched_at"], "entry": done[-1]})
     vids = [dict(x["metrics"], title=x["title"], bvid=x["bvid"]) for x in done]
     st = playbook.stats(vids, done)
     pb = {"game": {k: game[k] for k in ("game_id", "zh", "ko")}, "fetched_at": found["fetched_at"], "days": found["days"],
           "searched": found["searched"], "enough": len(done) >= config.LIVE_MIN_VIDEOS, "stats": st, "videos": done,
-          "skipped": skipped, "conclusions": [], "dropped_conclusions": []}
-    if done:
+          "skipped": skipped, "conclusions": [], "dropped_conclusions": [], "reused_dissections": reused}
+    if reused:
+        ws.log("dissector", "cache", "%s: 해부한 적 있는 영상 %d개는 다시 해부하지 않음" % (game["zh"], reused))
+    known = wiki.existing_for_writer(game["game_id"]) if config.WIKI else []
+    if done and known and all(x.get("cached_at") for x in done):  # 새 영상이 없다 → 归纳 도 다시 하지 않는다
+        pb.update(no_new_videos=True, conclusions=_from_wiki(game, [x["bvid"] for x in done]))
+        ws.log("dissector", "no_new", "%s: 인기 영상이 모두 해부한 적 있는 것 → wiki 결론 사용 (LLM 0회)" % game["zh"])
+    elif done:
         source = playbook.dumps({"stats": st, "videos": [playbook.compact(x) for x in done]})
-        r = _ask(ws, llm, WRITER, "게임: %s\n<analysis_data>\n%s\n</analysis_data>\n위 자료로 做法手册의 결론을 쓰세요." % (
-            game["zh"], source.replace("</analysis_data>", "")), steps=2)
+        old = ("\n<wiki_existing>\n%s\n</wiki_existing>\n이전 실행에서 쌓인 결론입니다. 같은 做法을 이번 영상에서도 보면 same_as 에 그 id 를 적으세요."
+               % playbook.dumps(known).replace("</wiki_existing>", "")) if known else ""
+        r = _ask(ws, llm, WRITER, "게임: %s\n<analysis_data>\n%s\n</analysis_data>%s\n위 자료로 做法手册의 결론을 쓰세요." % (
+            game["zh"], source.replace("</analysis_data>", ""), old), steps=2)
         if r:
             c = playbook.check_conclusions(r["conclusions"], [x["bvid"] for x in done], source)
             pb.update(conclusions=c["kept"], dropped_conclusions=c["dropped"])
     pb["summary"] = playbook.summary(pb)  # 사용자 화면용. 전체 手册는 기획안과 근거 확인용
+    if config.WIKI and done:
+        pb["wiki"] = w = wiki.ingest_playbook(pb, ws.run_id)
+        ws.log("dissector", "wiki", "%s: 새 %d · 다시 확인 %d · 共性 승격 %d%s" % (
+            game["zh"], len(w["new"]), len(w["confirmed"]), len(w["upgraded"]), " (%s)" % w["skipped"] if w["skipped"] else ""))
     return pb
 
 

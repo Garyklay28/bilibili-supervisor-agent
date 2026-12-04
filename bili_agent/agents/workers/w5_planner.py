@@ -11,7 +11,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from ... import config
-from ...tools import metrics, plan_rules, plan_standards, playbook
+from ...tools import metrics, plan_rules, plan_standards, playbook, wiki, wiki_review
 from ...workspace import Workspace
 from ..base import GAME_ID_PROP, STR_LIST, WorkerSpec, submit, tool
 from .w5_researcher import facts_for
@@ -37,6 +37,16 @@ def _target_game(ws: Workspace, game_id: Optional[str]) -> Optional[Dict]:
 def playbook_for(ws: Workspace, game_id: Optional[str]) -> Optional[Dict]:
     pb = ws.cache.get("playbook")
     return pb if pb and pb["game"]["game_id"] == game_id else None
+
+
+def wiki_view(game_id: Optional[str]) -> Optional[Dict]:
+    """wiki 에 쌓인 이 게임의 做法 共性 (过期 제외). 꺼져 있거나 없으면 None."""
+    return wiki.for_planner(game_id) if config.WIKI and game_id else None
+
+
+def editorial_rules(game_id: Optional[str]) -> List[Dict]:
+    """사람의 打回 의견에서 정리한 편집 규범 (모든 게임 + 이 게임). 꺼져 있으면 빈 목록."""
+    return wiki_review.editorial_for(game_id) if config.WIKI else []
 
 
 def official_activities(ws: Workspace, game_id: Optional[str]) -> List[Dict]:
@@ -66,7 +76,8 @@ def research_brief(ws: Workspace, game: Dict, instruction: str) -> Dict:
             "官方活动": official_activities(ws, gid)[:3],
             "手册": {"conclusions": [{k: c.get(k) for k in ("topic", "statement_zh", "level")} for c in pb["conclusions"]],
                    "videos": [{"title": v["title"], "hook": v.get("hook"), "why_it_works": v.get("why_it_works")} for v in pb["videos"]]} if pb
-            else {"top_titles": h_get_top_titles(ws, n=8, game_id=gid)["titles"]}}
+            else {"wiki_conclusions": [{k: c[k] for k in ("topic", "statement_zh", "level")} for c in (wiki_view(gid) or {}).get("conclusions", [])],
+                  "top_titles": h_get_top_titles(ws, n=8, game_id=gid)["titles"]}}
 
 
 def research_game(ws: Workspace, instruction: str) -> Optional[Dict]:
@@ -105,6 +116,12 @@ def h_get_plan_context(ws: Workspace, game_id: Optional[str] = None) -> Dict:
             "fetched_at": pb["fetched_at"], "days": pb["days"], "enough_samples": pb["enough"], "stats": pb["stats"],
             "conclusions": pb["conclusions"],
             "videos": [dict(playbook.compact(v), metrics=v["metrics"]) for v in pb["videos"]]}
+    wv = wiki_view(gid)
+    if wv and (wv["conclusions"] or wv["lessons"]):
+        ctx["wiki(이 게임에서 쌓인 做法 共性 [做法#c001] 과 우리 업로드의 复盘经验 [经验#l001])"] = wv
+    rules = editorial_rules(gid)
+    if rules:
+        ctx["editorial_rules(사람이 이전 기획안을 打回·放弃 할 때 쓴 의견을 정리한 编辑规范, 반드시 지킨다)"] = rules
     return ctx
 
 
@@ -139,6 +156,11 @@ def rule_check(ws: Workspace) -> Dict:
         result = dict(result, passed=False, errors=result["errors"] + [
             {"code": "GAME", "field": "game_id", "location": "game_id", "fix_hint": "改成 %s" % want,
              "problem": "人工确认的选题是 %s，不能换成 %s" % (want, plan["game_id"])}])
+    refs = wiki.ref_problems(json.dumps(plan, ensure_ascii=False), plan["game_id"]) if config.WIKI else []
+    if refs:
+        result = dict(result, passed=False, errors=result["errors"] + [
+            {"code": "H15", "field": "rationale_zh", "location": "[做法#%s]" % r["ref"], "problem": r["problem"],
+             "fix_hint": "只引用 wiki 里列出的编号，或删掉这个引用"} for r in refs])
     return result
 
 

@@ -6,7 +6,7 @@
 - 담당: 곽우화 (빌리빌리 파트 전체) · 팀 저장소: [game-inspiration-platform](https://github.com/Garyklay28/game-inspiration-platform)
 - 언어: Python 3.10+ (3.12 로 확인) / Claude API (Anthropic 공식 Python SDK, tool use 루프 직접 구현, 모델 `claude-sonnet-5-5`) / 5 기획안 구간만 LangGraph
 
-## 구조: 수직(계층형 Supervisor) + 에이전트 6개 + 사람 승인 + 영상 해부
+## 구조: 수직(계층형 Supervisor) + 에이전트 6개 + 사람 승인 + 영상 해부 + 장기 기억
 
 ```
 팀 총괄 슈퍼바이저 ──BiliTask──▶ 빌리빌리 서브 슈퍼바이저 (Claude)
@@ -20,10 +20,11 @@
                                        ├─▶ 7 사람 승인   human_review 주제 확인(게임을 안 골랐을 때만) · 기획안 승인, LLM 없음 · n8n
                                        └─▶ 8 영상 해부   dissector    고른 게임의 최근 인기 영상 실시간 수집 → 해부 → 做法手册 (5 앞)
                               공유 작업 공간 ──▶ 팀 공용 DB (13장 테이블, platform='bilibili')
+                              장기 기억 data/wiki ◀─ 8 做法 共性 · 5 게임 사실 · 7 打回 의견→编辑规范 · 6 复盘经验 ─▶ 5 기획안
 ```
 
 수직 구조를 고른 이유(수평 구조와 비교), 에이전트별 코드·프롬프트·도구·DB 대응표, Aside 데이터 흐름, 가드레일은
-**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (11개, 한국어).
+**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (12개, 한국어).
 
 | 단계 | 코드 | 프롬프트 |
 |---|---|---|
@@ -34,8 +35,9 @@
 | 4 분석 | `w4_analyst.py` | `w4_analyst.md` |
 | 5 기획안 | `w5_planner.py`, `w5_researcher.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_researcher.md`, `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
 | 6 성과 기록 | `w6_performance.py` | `w6_performance.md` |
-| 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | — (LLM 없음) |
+| 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | `w7_editorial.md` (승인은 LLM 없음, 판정 뒤 의견 정리만) |
 | 8 영상 해부 | `w8_dissector.py`, `tools/aside_live.py`, `tools/live_crawl.py`, `tools/playbook.py` | `w8_dissector.md`, `w8_playbook.md` |
+| 장기 기억 | `tools/wiki.py`, `tools/wiki_review.py`, `tools/wiki_lint.py`, [`data/wiki/`](data/wiki/) | — (쌓기·검사는 코드) |
 
 ## 데이터: Aside 브라우저
 
@@ -93,6 +95,18 @@ python main.py resume --checkpoint outputs/pending/<run_id>.json  # 답이 늦�
 ```
 
 `.env` 의 `BILI_HUMAN_REVIEW=0` 이면 꺼진다(기존 6개 에이전트 흐름). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-1.
+
+### 장기 기억 (LLM Wiki)
+
+```bash
+python main.py wiki --lint                                   # 규칙대로인지 검사 (오류면 종료 코드 1)
+python main.py wiki --rebuild                                # json 으로 페이지·목차 다시 만들기 (过期 표시 갱신)
+python main.py wiki --ingest outputs/playbook_*.json         # 저장해 둔 手册 을 쌓기
+python main.py wiki --alternative genshin_impact c011 c015   # 두 做法 을 二选一 로 표시
+python main.py wiki --retire-rule r003                       # 편집 규범 하나 내리기
+```
+
+목차: [data/wiki/index.md](data/wiki/index.md). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-4.
 
 ### 에이전트별 데모 (1차 결과물)
 

@@ -38,7 +38,7 @@ CACHE_WRITE_X = 1.25  # 5분 캐시 쓰기 = 입력 단가의 1.25배
 CACHE_READ_X = {"claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}  # 캐시 읽기 배수. 표에 없는 모델은 0.1
 # 에이전트별 생각의 깊이(output_config.effort). 여기 없으면 모델 기본값(Sonnet 5.5 는 high).
 # 2026-12-03: 비용의 절반이 작성 담당의 출력이라 낮췄다. 품질 변화는 실제 실행으로 확인해야 한다.
-EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium"}
+EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium", "editorial": "low"}
 # 덮어쓰기: BILI_EFFORT="plan_writer=high,analyst=low"
 EFFORT.update(dict(kv.strip().split("=", 1) for kv in os.getenv("BILI_EFFORT", "").split(",") if "=" in kv))
 
@@ -62,6 +62,8 @@ LIVE_CACHE_H = float(os.getenv("BILI_LIVE_CACHE_H", "6"))
 LIVE_INTERVAL_S = float(os.getenv("BILI_LIVE_INTERVAL_S", "2"))
 LIVE_TIMEOUT_S = int(os.getenv("BILI_LIVE_TIMEOUT_S", "120"))
 LIVE_DIR = ROOT_DIR / "outputs" / "live"
+# 영상 하나의 해부 결과를 이 일수 동안 다시 쓴다(같은 영상을 또 해부하지 않는다 → 비용 절약). outputs/ 라 git 에 올라가지 않는다(자막 인용 포함).
+DISSECT_CACHE_DAYS = float(os.getenv("BILI_DISSECT_CACHE_DAYS", "30"))
 
 # ── 5 기획안 루프 (LangGraph: 작성 → 硬标准 → 评审 → 사람) ────
 PLAN_MAX_DRAFTS = int(os.getenv("BILI_PLAN_MAX_DRAFTS", "3"))          # 첫 단계에서 쓰는 최대 원고 수
@@ -75,6 +77,16 @@ RESEARCH_PAGE_TOKENS = int(os.getenv("BILI_RESEARCH_PAGE_TOKENS", "6000"))
 RESEARCH_MAX_STEPS = 5  # 위의 횟수 한도는 API 요청 하나마다 적용된다 → 요청 수도 묶어 둔다
 WEB_SEARCH_USD = 0.01
 PLAN_GRAPH_DB = ROOT_DIR / "outputs" / "plan_graph.sqlite"             # 사람을 기다리는 동안의 루프 상태
+
+# ── 장기 기억 (LLM Wiki, data/wiki/) ─────────────────────
+# 켜면 해부한 手册 의 共性·单例 을 게임별 페이지에 쌓고, 다음 기획안이 그것을 읽는다(코드만, 비용 없음).
+WIKI = os.getenv("BILI_WIKI", "1") == "1"
+WIKI_DIR = Path(os.getenv("BILI_WIKI_DIR", "").strip() or DATA_DIR / "wiki")
+WIKI_STALE_DAYS = int(os.getenv("BILI_WIKI_STALE_DAYS", "60"))  # 이 기간 새 영상으로 확인되지 않은 결론은 过期
+WIKI_PLANNER_LIMIT = int(os.getenv("BILI_WIKI_PLANNER_LIMIT", "10"))  # 기획안에 넘기는 결론 수
+WIKI_FACT_STALE_DAYS = int(os.getenv("BILI_WIKI_FACT_STALE_DAYS", "30"))  # 게임 사실: 버전이 바뀌므로 짧게
+WIKI_RESEARCH_LIMIT = int(os.getenv("BILI_WIKI_RESEARCH_LIMIT", "20"))    # 조사 담당에게 주는 이미 아는 사실 수
+WIKI_RULES_LIMIT = int(os.getenv("BILI_WIKI_RULES_LIMIT", "15"))  # 기획안에 주는 편집 규범 수 (打回 의견 요약)
 
 # ── 7 사람 승인 (n8n) ─────────────────────────────────────
 # 켜면 주제 확인·기획안 최종 승인을 사람이 해야 다음으로 넘어간다. 끄면 기존 6개 에이전트 흐름 그대로.

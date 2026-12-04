@@ -9,7 +9,7 @@ import re
 from typing import Dict, List, Optional
 
 from ... import config
-from ...tools import playbook, plan_standards
+from ...tools import playbook, plan_standards, wiki_review
 from ...workspace import Workspace
 from ..base import submit
 
@@ -47,6 +47,11 @@ SUBMIT = submit({
 }, ["scores", "blocking_issues", "topic_check", "minor"])
 TOPIC_RULES = (("audience_is_players", True, "面向的不是游戏玩家/观众（像在教 UP 主做视频）", "换成讲游戏本身、玩家看完有收获或有乐趣的方向"),
                ("needs_offline_shoot", False, "需要线下实拍", "换成游戏录屏、官方素材、图示就能完成的方向"))
+
+
+def editorial_rules(game_id: Optional[str]) -> List[Dict]:
+    """작성 담당과 같은 편집 규범 (작성 담당의 설명은 여전히 보지 않는다)."""
+    return [{k: r[k] for k in ("id", "rule_zh")} for r in wiki_review.editorial_for(game_id)] if config.WIKI else []
 
 
 def _rows(x) -> List[Dict]:
@@ -157,7 +162,8 @@ def evaluate(ws: Workspace, llm, plan: Dict, evidence: Dict, pb: Optional[Dict],
            "手册": {"stats": pb["stats"], "conclusions": pb["conclusions"], "videos": _videos_for_review(plan, pb)} if pb else None,
            "游戏资料(已核对原文，没有就是 null)": [{k: f[k] for k in ("id", "claim_zh", "quote")} for f in evidence.get("web", {}).values()] or None,
            "今日热搜": list(evidence.get("hot_keyword", {})), "该游戏官方活动": list(evidence.get("activity", {}).values()),
-           "人工意见(必须已经改到)": comments}
+           "人工意见(必须已经改到)": comments,
+           "编辑规范(以前人工打回意见的归纳，违反写进 blocking_issues)": editorial_rules(plan.get("game_id")) or None}
     result, warns = run_tool_loop(llm, ws, "plan_evaluator", (config.PROMPT_DIR / "w5_plan_evaluator.md").read_text(encoding="utf-8"),
                                   [SUBMIT], {}, json.dumps(msg, ensure_ascii=False, default=str), "submit_findings", 4, terminal_check=check)
     ws.warnings += warns

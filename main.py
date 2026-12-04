@@ -10,6 +10,9 @@
   python main.py live --game 原神 --dissect                # + 영상 해부·做法手册 (Claude 비용 발생)
   python main.py register-upload --bvid BV1xx --report outputs/report_x.json   # 올린 영상을 기획안과 연결
   python main.py resume --checkpoint outputs/pending/<run_id>.json   # 사람의 답을 기다리며 멈춘 실행을 이어서
+  python main.py wiki --ingest outputs/playbook_x.json   # 저장해 둔 手册 를 장기 기억(data/wiki)에 쌓기 (무료)
+  python main.py wiki --rebuild                          # 페이지·목차만 다시 만들기 (过期 표시 갱신)
+  python main.py wiki --alternative genshin_impact c011 c015   # 두 做法 을 '둘 중 하나' 로 표시
 """
 import argparse
 import json
@@ -17,12 +20,13 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from bili_agent import config
 from bili_agent.agents.loop import LLM
 from bili_agent.agents.supervisor import BiliSupervisor, usage_with_cost
 from bili_agent.agents.workers import w8_dissector
 from bili_agent.agents.workers.w6_performance import register_upload
 from bili_agent.contracts import INTENTS, BiliTask
-from bili_agent.tools import live_crawl, metrics, playbook, team_db
+from bili_agent.tools import live_crawl, metrics, playbook, team_db, wiki, wiki_lint, wiki_review
 from bili_agent.tools.alias_store import TEMP_PREFIX
 from bili_agent.tools.aside_live import LiveError
 from bili_agent.tools.plan_rules import plan_to_markdown
@@ -36,6 +40,51 @@ def cmd_register(argv) -> int:
     a = ap.parse_args(argv)
     row = register_upload(a.bvid, json.loads(Path(a.report).read_text(encoding="utf-8")))
     print("등록: %s ↔ %s" % (row["bvid"], row["plan_id"]))
+    return 0
+
+
+def cmd_wiki(argv) -> int:
+    ap = argparse.ArgumentParser(prog="main.py wiki", description="장기 기억(data/wiki): 저장해 둔 手册 의 共性·单例 을 쌓는다 (LLM 없음)")
+    ap.add_argument("--ingest", nargs="+", default=[], help="playbook_*.json 또는 playbook 이 든 보고서 JSON (오래된 것부터)")
+    ap.add_argument("--rebuild", action="store_true", help="저장된 json 으로 페이지·목차만 다시 만든다 (过期 표시 갱신)")
+    ap.add_argument("--alternative", nargs=3, metavar=("GAME_ID", "ID1", "ID2"), help="두 做法 을 '둘 중 하나' 로 표시 (같은 주제)")
+    ap.add_argument("--retire-rule", metavar="RULE_ID", help="편집 규범(打回 의견 요약) 하나를 내린다. 기획안에 더 주지 않음")
+    ap.add_argument("--lint", action="store_true", help="wiki 가 규칙대로인지 검사만 한다 (오류가 있으면 종료 코드 1)")
+    a = ap.parse_args(argv)
+    if not (a.ingest or a.rebuild or a.alternative or a.retire_rule or a.lint):
+        ap.error("--ingest, --rebuild, --alternative, --retire-rule, --lint 중 하나")
+    if a.lint:
+        r = wiki_lint.lint()
+        print("检查 %s：%d 个游戏，做法 %d，事实 %d，复盘经验 %d，编辑规范 %d" % (
+            config.WIKI_DIR, r["games"], r["conclusions"], r["facts"], r["lessons"], r["rules"]))
+        for e in r["errors"]:
+            print("  错误  " + e)
+        for w in r["warnings"]:
+            print("  提醒  " + w)
+        print("结果：%s（错误 %d，提醒 %d）" % ("通过" if r["ok"] else "不通过", len(r["errors"]), len(r["warnings"])))
+        return 0 if r["ok"] else 1
+    if a.retire_rule:
+        why = wiki_review.retire_rule(a.retire_rule)
+        print(("没有停用：%s" % why) if why else "已停用 [规范#%s]，以后的策划案不再使用" % a.retire_rule)
+        if why:
+            return 1
+    if a.alternative:
+        why = wiki.link_alternatives(*a.alternative)
+        print(("没有标注：%s" % why) if why else "已标注：[做法#%s] 和 [做法#%s] 二选一" % tuple(a.alternative[1:]))
+        if why:
+            return 1
+    for f in a.ingest:
+        data = json.loads(Path(f).read_text(encoding="utf-8"))
+        pb = data.get("playbook") or data
+        if not isinstance(pb, dict) or "conclusions" not in pb or "game" not in pb:
+            print("%s：不是做法手册，跳过" % Path(f).name)  # 예: playbook_*_trace.json (실행 기록)
+            continue
+        r = wiki.ingest_playbook(pb, Path(f).stem)
+        print("%s ← %s：新增 %d，再次证实 %d，升为共性 %d%s" % (pb["game"]["zh"], Path(f).name, len(r["new"]), len(r["confirmed"]),
+                                                    len(r["upgraded"]), "（%s）" % r["skipped"] if r["skipped"] else ""))
+    if a.rebuild:
+        print("重新生成 %d 个游戏页面%s" % (wiki.rebuild_pages(), "和编辑规范" if wiki_review.rebuild_editorial() else ""))
+    print("目录：%s" % (config.WIKI_DIR / "index.md"))
     return 0
 
 
@@ -105,6 +154,12 @@ def cmd_live(argv) -> int:
     print("\n" + short)
     print("完整手册: %s.md（剖析 %d 条，结论 %d 条）\nLLM %d 次, 输入 %d, 输出 %d, 约 $%s" % (
         out, pb["stats"]["videos"], len(pb["conclusions"]), u["llm_calls"], u["input_tokens"], u["output_tokens"], u.get("estimated_cost_usd", "?")))
+    if pb.get("reused_dissections"):
+        print("复用以前的拆解 %d 条（不再花钱）%s" % (pb["reused_dissections"], "；热门视频都拆过，结论直接用 wiki" if pb.get("no_new_videos") else ""))
+    if pb.get("wiki"):
+        w = pb["wiki"]
+        print("wiki：新增 %d，再次证实 %d，依据视频仍在热门 %d，二选一 %d 对%s" % (
+            len(w["new"]), len(w["confirmed"]), len(w["refreshed"]), len(w["alternatives"]), "（%s）" % w["skipped"] if w["skipped"] else ""))
     for w in ws.warnings:
         print("! " + w)
     return 0
@@ -113,6 +168,8 @@ def cmd_live(argv) -> int:
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "live":
         return cmd_live(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "wiki":
+        return cmd_wiki(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "register-upload":
         return cmd_register(sys.argv[2:])
     resume = len(sys.argv) > 1 and sys.argv[1] == "resume"

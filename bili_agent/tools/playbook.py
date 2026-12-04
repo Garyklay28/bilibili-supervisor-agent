@@ -65,7 +65,8 @@ def check_conclusions(items: List[Dict], bvids: List[str], source_text: str) -> 
             dropped.append({"statement_zh": st, "reason": why})
         else:
             kept.append({"topic": it.get("topic"), "statement_zh": st, "how_to_use_zh": (it.get("how_to_use_zh") or "").strip(),
-                         "support_bvids": sup, "level": "共性" if len(sup) >= MIN_SUPPORT else "单例"})
+                         "support_bvids": sup, "level": "共性" if len(sup) >= MIN_SUPPORT else "单例",
+                         **{k: it[k].strip() for k in ("same_as", "alternative_to") if isinstance(it.get(k), str) and it[k].strip()}})
     kept.sort(key=lambda k: (TOPICS.index(k["topic"]) if k["topic"] in TOPICS else 9, -len(k["support_bvids"])))
     return {"kept": kept, "dropped": dropped}
 

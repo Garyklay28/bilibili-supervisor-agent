@@ -39,6 +39,7 @@ class WorkerSpec:
     requires: Optional[str] = None  # 먼저 끝나 있어야 하는 에이전트 (수직 순서 가드레일)
     pre_run: Optional[Callable[..., Dict]] = None   # LLM 루프 전에 코드가 먼저 하는 결정적 작업 (결과를 첫 메시지에 넣음)
     run_code: Optional[Callable[..., Dict]] = None  # 단계 전체를 코드가 직접 진행할 때 (점수화, 기획안 단계 내부 루프)
+    after: Optional[Callable[..., Dict]] = None     # 제출 뒤 코드가 검사·저장하는 일 (결과를 findings 에 덧붙임)
 
     @property
     def system_prompt(self) -> str:

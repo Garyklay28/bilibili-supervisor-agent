@@ -116,6 +116,8 @@ class BiliSupervisor:
         if worker == "collector" and not ws.collected:
             return {"worker": worker, "ok": False, "findings": findings,
                     "error": "수집된 영상이 0개입니다. 다른 출처를 쓰도록 collector 를 다시 부르세요."}
+        if spec.after:
+            findings = dict(findings, **spec.after(ws, findings))
         ws.findings[worker] = findings
         return {"worker": worker, "stage": spec.stage, "ok": True, "findings": findings}
 

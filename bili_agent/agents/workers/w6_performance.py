@@ -5,7 +5,8 @@
   Aside 가 내보낸 *performance*.csv (data/aside/) 또는 사람이 적은 CSV (data/performance/*.csv) 를 읽는다.
 - 가중치 보정안(코드): 성과가 8개 이상 쌓이면 점수 구성 요소와 log(조회수)의 상관으로 보정안을 만든다.
   적용은 사람이 승인한다(score_weights.approved_by). 이 에이전트는 제안만 한다.
-LLM: 기획안 대비 성과를 해석하고 다음 행동을 제안한다.
+LLM: 기획안 대비 성과를 해석하고 다음 행동을 제안한다. 다음 기획에 쓸 경험(lessons)을 내면 코드가 근거 업로드·숫자·예측 표현을
+     검사해 wiki 게임 페이지의 「上传复盘经验」에 쌓는다(BILI_WIKI=1). 이미 쌓인 경험과 번호는 첫 메시지에 넣어 same_as 로 잇게 한다.
 DB(13장): uploads, performance, score_weights(보정안)
 """
 import csv
@@ -16,7 +17,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from ... import config
-from ...tools import aside_import
+from ...tools import aside_import, playbook, wiki_review
 from ...workspace import Workspace
 from ..base import STR_LIST, WorkerSpec, submit, tool
 
@@ -116,9 +117,33 @@ def h_propose_weights(ws: Workspace) -> Dict:
     return result
 
 
+def known_lessons(ws: Workspace) -> Optional[str]:
+    """첫 메시지에: 업로드한 게임들의 wiki 에 이미 쌓인 복盘 경험."""
+    if not config.WIKI:
+        return None
+    known = wiki_review.lessons_for_performance([u.get("game_id") for u in load_uploads()])
+    return ("wiki 에 이미 쌓인 上传复盘经验(같은 경험이면 lessons[].same_as 에 그 번호):\n%s" % json.dumps(known, ensure_ascii=False)
+            if known else None)
+
+
+def save_lessons(ws: Workspace, findings: Dict) -> Dict:
+    """제출된 경험을 검사해 wiki 에 쌓는다. 근거는 성과 기록이 있는 등록 업로드뿐."""
+    if not config.WIKI or not findings.get("lessons"):
+        return {}
+    ups = h_list_uploads(ws)["uploads"]
+    cps = _checkpoints()
+    data = json.dumps({"uploads": ups, "checkpoints": cps}, ensure_ascii=False, default=str)
+    checked = wiki_review.check_lessons(findings["lessons"], ups, data)
+    games = {g: ws.alias.resolve_id(g) for g in {k["game_id"] for k in checked["kept"]}}
+    out = wiki_review.ingest_lessons(checked["kept"], ups, {k: v for k, v in games.items() if v}, ws.run_id)
+    if checked["dropped"]:
+        ws.warnings.append("复盘经验 %d 条没有通过检查，没写入 wiki" % len(checked["dropped"]))
+    return {"lessons_wiki": dict(out, dropped=checked["dropped"])}
+
+
 SPEC = WorkerSpec(
     name="performance", stage="6 성과 기록", db_tables=["uploads", "performance", "score_weights"],
-    prompt_file="w6_performance.md",
+    prompt_file="w6_performance.md", pre_run=known_lessons, after=save_lessons,
     tools=[tool("list_uploads", "등록된 업로드(기획안↔bvid)와 성과 기록 개수·최신값."),
            tool("get_checkpoints", "영상 하나의 시점별 성과(조회·좋아요·코인·즐겨찾기·댓글, 반응률).",
                 {"bvid": {"type": "string"}}, ["bvid"]),
@@ -127,5 +152,11 @@ SPEC = WorkerSpec(
     submit_tool=submit({
         "per_video": {"type": "array", "items": {"type": "object", "properties": {
             "bvid": {"type": "string"}, "observation_ko": {"type": "string"}}, "required": ["bvid", "observation_ko"]}},
-        "next_actions_ko": STR_LIST, "weight_note_ko": {"type": "string"}}, ["per_video", "next_actions_ko"]),
+        "next_actions_ko": STR_LIST, "weight_note_ko": {"type": "string"},
+        "lessons": {"type": "array", "description": "다음 기획에 쓸 경험(간체 중국어). 성과 기록이 있는 업로드만 근거로", "items": {
+            "type": "object", "properties": {
+                "topic": {"type": "string", "enum": playbook.TOPICS}, "lesson_zh": {"type": "string"},
+                "bvids": {"type": "array", "items": {"type": "string"}, "description": "근거 업로드 bvid (같은 게임)"},
+                "same_as": {"type": "string", "description": "이미 쌓인 경험과 같으면 그 번호(l001 등). 새 경험이면 비운다"}},
+            "required": ["topic", "lesson_zh", "bvids"]}}}, ["per_video", "next_actions_ko"]),
 )
