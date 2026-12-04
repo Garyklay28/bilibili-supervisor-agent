@@ -1,0 +1,4 @@
+# LangGraph Studio 로 기획안 루프를 보거나 한 단계씩 실행할 때만 필요 (일반 실행·테스트에는 필요 없음)
+# pip install -r requirements.txt -r requirements-studio.txt
+langgraph-cli[inmem]==0.4.45
+langgraph-api==0.19.3

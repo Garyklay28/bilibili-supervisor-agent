@@ -138,6 +138,7 @@ stateDiagram-v2
 | 한도 | 첫 단계 3개, 打回 마다 2개, 打回 2회(최대 7개), 작업당 추정 $2(진행 중인 호출은 끝까지 한다), 나아지지 않으면 조기 중단. 가장 좋은 원고를 남긴다 |
 | 비용 줄이기 | 프롬프트 캐시(시스템·도구 + 도구 루프의 앞 대화), 에이전트별 effort(`config.EFFORT`, `BILI_EFFORT` 로 덮어쓰기), 부분 수정, 评审 입력 줄이기. 캐시 단가를 반영한 추정 비용과 에이전트별 비용을 `usage.by_agent` 에 남긴다. effort 를 낮춘 뒤의 품질은 아직 실제 실행으로 확인하지 않았다 |
 | 멈춤·이어하기 | 상태는 `outputs/plan_graph.sqlite`(600), 작업 공간은 `outputs/pending/`. 양식 보내기와 기다리기를 다른 노드로 나눠 두 번 보내지 않는다. 끝나면 기록을 지운다 |
+| Studio 로 보기 | `langgraph.json` → `agents/studio.py`. `plan_loop` 은 실제 루프와 같은 그래프(테스트가 간선을 비교), `plan_loop_run` 은 초기 상태를 채운 뒤 실행. 기본은 보기 전용(Claude 호출 0), `BILI_STUDIO_RUN=1` 일 때만 실제 실행. Studio 에서는 n8n 양식을 보내지 않고 Resume 으로 답한다. 실행법은 README |
 | 아직 안 한 것 | 사람 점수와 评审 점수를 맞추는 校准. 그 전에는 '4점' 이 사람의 4점과 같다고 볼 수 없다 |
 
 ### 2-4. 장기 기억 (LLM Wiki)

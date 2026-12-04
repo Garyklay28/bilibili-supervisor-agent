@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "python_version": "3.12",
+  "graphs": {
+    "plan_loop": "bili_agent.agents.studio:plan_loop",
+    "plan_loop_run": "bili_agent.agents.studio:plan_loop_run"
+  }
+}

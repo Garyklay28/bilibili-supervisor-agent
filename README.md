@@ -108,6 +108,20 @@ python main.py wiki --retire-rule r003                       # 편집 규범 하
 
 목차: [data/wiki/index.md](data/wiki/index.md). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-4.
 
+### 기획안 루프를 LangGraph Studio 로 보기
+
+```bash
+pip install -r requirements-studio.txt   # Studio 를 쓸 때만 (langgraph-cli·langgraph-api)
+.venv/bin/langgraph dev                  # 저장소 맨 위에서. http://127.0.0.1:2024
+```
+
+브라우저(Chrome 계열)에서 `https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024` 를 연다. 그래프는 두 개(`langgraph.json`):
+
+- `plan_loop`: 실제 기획안 루프(`PlanLoop._graph()`)와 같은 그래프. 구조 보기용
+- `plan_loop_run`: `prepare`(초기 상태 채우기) → `plan_loop`. 한 단계씩 실행해 보기용
+
+기본은 **보기 전용**이라 노드가 실행돼도 Claude 를 부르지 않고 바로 멈춘다(비용 0). 실제로 돌리려면 `.env` 에 `BILI_STUDIO_RUN=1` 과 `BILI_STUDIO_GAME=原神`(1~4 단계를 코드로만 준비, 무료) 또는 `BILI_STUDIO_WORKSPACE=outputs/pending/<run_id>.json` 을 넣고 서버를 다시 켠다. 이때는 유료이고 작업당 한도(`PLAN_BUDGET_USD`)는 그대로다. Studio 에서는 n8n 양식을 보내지 않으며, `wait_human` 에서 멈추면 Resume 에 `{"action": "approve" | "rewrite" | "stop", "comment": "..."}` 를 넣는다. LangSmith 추적은 쓰지 않으므로 `LANGSMITH_API_KEY` 경고는 무시해도 된다.
+
 ### 에이전트별 데모 (1차 결과물)
 
 ```bash

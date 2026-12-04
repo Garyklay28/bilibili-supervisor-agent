@@ -5,3 +5,5 @@ __pycache__/
 .env
 outputs/
 .DS_Store
+# langgraph dev 가 만드는 로컬 상태
+.langgraph_api/
