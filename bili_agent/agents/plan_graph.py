@@ -3,6 +3,7 @@
 왜 LangGraph 인가: '고쳐서 다시 검사' 하는 반복과 '사람을 기다리며 며칠 멈췄다가 이어 가기' 를 그래프와 저장소가 맡는다.
 그래프가 맡는 범위는 이 구간뿐이고 1~4 단계와 슈퍼바이저는 그대로다.
 
+  research(资料) ─창작자가 정한 방향의 자료가 없음→ END (다른 선제로 바꾸지 않는다)
   research(资料) → write → hard_check ─통과→ score → decide ─다시→ write
                 └─실패──────────────→ decide ─끝→ handoff ⏸ → submit_review → wait_human ⏸ ─打回→ research
                                                                                     ├批准→ storyboard(分镜) → END
@@ -29,6 +30,7 @@ from .workers import w5_researcher as researcher
 # 이 필드의 문제를 고치다 보면 같이 바뀌는 것이 당연한 필드(과한 수정 경고에서 제외)
 RELATED = {"target_duration_sec": ["script_sections"], "script_sections": ["target_duration_sec", "facts"], "facts": ["script_sections"]}
 REVISION_NOISE = {"rationale_zh"}
+OFF_TOPIC = ("topic", "direction", "expired")  # 일부만 고쳐서는 안 되는 문제 → 근거 전체를 다시 보고 쓴다
 NO_REVIEW = {"passed": None, "scores": [], "issues": [], "invalid": [], "minor": [], "total": 0}
 
 
@@ -57,7 +59,7 @@ def _fail_set(v: Dict) -> List[str]:
 
 
 def _rank(v: Dict) -> List[int]:
-    on_topic = not any(i["code"] == "topic" for i in v["reviewer"]["issues"])  # 选题限制 을 어긴 원고는 점수가 높아도 뒤로
+    on_topic = not any(i["code"] in OFF_TOPIC for i in v["reviewer"]["issues"])  # 选题限制·방향을 어겼거나 이미 지난 내용은 점수가 높아도 뒤로
     return [int(v["passed"]), int(v["rule_check"]["passed"]), int(on_topic), v["reviewer"]["total"], -len(v["rule_check"]["errors"])]
 
 
@@ -79,11 +81,25 @@ class PlanLoop:
 
     # ── 노드 ───────────────────────────────────────────────
     def research(self, st: State) -> Dict:
-        """쓰기 전에(그리고 사람이 돌려보낼 때마다) 选题 방향과 게임 사실을 찾는다. 못 찾아도 쓰기는 계속한다."""
+        """쓰기 전에(그리고 사람이 돌려보낼 때마다) 选题 방향과 게임 사실을 찾는다.
+
+        창작자가 방향을 정하지 않았으면 못 찾아도 쓰기는 계속한다. 정했으면 다른 선제로 바꾸지 않고 여기서 멈춘다(사이트는 크레딧을 돌려준다).
+        """
         game = w5.research_game(self.ws, st["instruction"])
         if config.PLAN_RESEARCH and game and not over_budget(self.ws):
             researcher.research(self.ws, self.llm, w5.research_brief(self.ws, game, st["instruction"]), game, st["comments"])
-        return {}
+        if not (config.PLAN_RESEARCH and self.ws.task.topic and st["human_round"] == 0):
+            return {}
+        r = researcher.facts_for(self.ws, (game or {}).get("game_id"))
+        if r and r.get("enough"):
+            return {}
+        why = "no_material" if r else "research_failed"
+        text = ("按这个方向没有查到足够的资料，没有换题，也没有写策划案" if r else "查资料时出错，没有写策划案") + \
+            ("。可以考虑：" + "；".join(r["alternatives_zh"]) if r and r["alternatives_zh"] else "")
+        self.ws.cache["plan_stopped"] = why
+        self.ws.warnings.append(text)
+        self.ws.log("planner", "stopped", why, ok=False)
+        return {"outcome": "stopped", "stop_reason": text}
 
     def write(self, st: State) -> Dict:
         n = st["attempt"] + 1
@@ -93,7 +109,7 @@ class PlanLoop:
         if base is None:
             draft, changed = w5.write(self.ws, self.llm, st["instruction"], st["context"]), []
         else:
-            full = (st["human_round"] > 0 and st["phase_attempt"] == 0) or any(p["code"] == "topic" for p in problems)
+            full = (st["human_round"] > 0 and st["phase_attempt"] == 0) or any(p["code"] in OFF_TOPIC for p in problems)
             new = w5.revise(self.ws, self.llm, base, problems, comments, st["context"], full)
             draft, changed = w5.merge_revision(base, new) if new else (None, [])
             if not comments:
@@ -212,7 +228,7 @@ class PlanLoop:
         for n in ("research", "write", "hard_check", "score", "decide", "handoff", "submit_review", "wait_human", "storyboard"):
             g.add_node(n, getattr(self, n))
         g.add_edge(START, "research")
-        g.add_edge("research", "write")
+        g.add_conditional_edges("research", lambda s: END if s.get("outcome") == "stopped" else "write", ["write", END])
         g.add_conditional_edges("write", lambda s: "decide" if s.get("outcome") == "write_failed" else "hard_check", ["decide", "hard_check"])
         g.add_conditional_edges("hard_check", lambda s: "score" if s["validation"]["rule_check"]["passed"] else "decide", ["score", "decide"])
         g.add_edge("score", "decide")

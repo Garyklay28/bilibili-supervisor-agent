@@ -74,8 +74,20 @@ PLAN_RESEARCH = os.getenv("BILI_PLAN_RESEARCH", "1") == "1"            # 쓰기 
 RESEARCH_SEARCHES = int(os.getenv("BILI_RESEARCH_SEARCHES", "4"))      # web_search 는 1,000회에 $10 (2026-12 공시)
 RESEARCH_FETCHES = int(os.getenv("BILI_RESEARCH_FETCHES", "4"))        # web_fetch 는 읽은 글의 토큰 비용만
 RESEARCH_PAGE_TOKENS = int(os.getenv("BILI_RESEARCH_PAGE_TOKENS", "6000"))
-RESEARCH_MAX_STEPS = 5  # 위의 횟수 한도는 API 요청 하나마다 적용된다 → 요청 수도 묶어 둔다
+RESEARCH_MAX_STEPS = 5  # 위의 횟수 한도는 도구 결과만 주고받는 동안 요청을 넘어 합쳐서 센다(2026-12-13 확인: 두 번째 요청에서 max_uses_exceeded)
 WEB_SEARCH_USD = 0.01
+# 창작자가 방향을 정한 작업: 그 방향 하나를 끝까지 찾는다. 아래 최소를 채우기 전에는 '자료가 없다' 고 할 수 없다(코드가 돌려보낸다)
+TOPIC_SEARCHES = int(os.getenv("BILI_TOPIC_SEARCHES", "8"))    # 조사 한 번(돌려보낸 것까지 합쳐) 전체 횟수
+TOPIC_FETCHES = int(os.getenv("BILI_TOPIC_FETCHES", "10"))
+TOPIC_BUDGET_USD = float(os.getenv("BILI_TOPIC_BUDGET_USD", "0.6"))  # 조사에 이만큼 썼으면 모자라도 더 시키지 않는다
+TOPIC_MIN_SEARCHES = int(os.getenv("BILI_TOPIC_MIN_SEARCHES", "5"))
+TOPIC_MIN_PAGES = int(os.getenv("BILI_TOPIC_MIN_PAGES", "4"))
+TOPIC_PAGE_TOKENS = int(os.getenv("BILI_TOPIC_PAGE_TOKENS", "9000"))  # 6000 이면 메뉴·그림 주소가 긴 공략 페이지가 본문 중간에서 잘린다(2026-12-13 실측)
+TOPIC_MIN_FACTS = int(os.getenv("BILI_TOPIC_MIN_FACTS", "12"))  # 이보다 적으면 한 번 돌려보내 읽은 페이지에서 더 옮기게 한다
+TOPIC_MIN_SITES = int(os.getenv("BILI_TOPIC_MIN_SITES", "2"))   # 방향의 핵심 답(Q1)을 받치는 서로 다른 사이트 수. 모자라면 한 번 더 찾게 한다
+TOPIC_RETRIES = int(os.getenv("BILI_TOPIC_RETRIES", "3"))       # 모자란 것을 채우라고 돌려보내는 최대 횟수
+TOPIC_MAX_STEPS = 8
+TOPIC_MIN_USED = int(os.getenv("BILI_TOPIC_MIN_USED", "5"))     # 기획안이 실제로 써야 하는 조사 사실 수(H16, 찾은 것이 더 적으면 그만큼)
 PLAN_GRAPH_DB = ROOT_DIR / "outputs" / "plan_graph.sqlite"             # 사람을 기다리는 동안의 루프 상태
 
 # ── 장기 기억 (LLM Wiki, data/wiki/) ─────────────────────

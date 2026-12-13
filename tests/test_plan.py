@@ -55,7 +55,7 @@ GOOD_PLAN = {
 }
 EVIDENCE = {"video": {"BV1": {}, "BV4": {}}, "activity": {"11": {}}, "stat": {}, "hot_keyword": {}}
 
-OK_TOPIC = {"audience_is_players": True, "needs_offline_shoot": False, "reason_zh": "讲游戏本身"}
+OK_TOPIC = {"audience_is_players": True, "needs_offline_shoot": False, "expired": False, "reason_zh": "讲游戏本身"}
 
 
 def scores(value=4, **over):

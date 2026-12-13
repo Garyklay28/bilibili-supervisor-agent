@@ -183,6 +183,7 @@ def main() -> int:
     ap.add_argument("--intent", choices=INTENTS, default="trend_scan")
     ap.add_argument("--game", help="게임 이름(한·중·영)")
     ap.add_argument("--title", help="title_check 용 중국어 제목")
+    ap.add_argument("--topic", default="", help="만들 영상의 방향(중국어 한 문장). 주면 선제를 바꾸지 않고 이 방향으로 조사·기획한다")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--dry-run", action="store_true", help="LLM 호출 없이 기본 계획을 코드로 실행")
     ap.add_argument("--db-export", action="store_true", help="팀 공용 DB(13장) 행을 JSON 으로 저장")
@@ -194,7 +195,7 @@ def main() -> int:
     if resume:
         report = sup.resume(Path(args.checkpoint))
     else:
-        task = BiliTask(intent=args.intent, game=args.game, user_title=args.title, period_days=args.days)
+        task = BiliTask(intent=args.intent, game=args.game, user_title=args.title, period_days=args.days, topic=args.topic)
         report = sup.run_dry(task) if args.dry_run else sup.run(task)
     data = report.to_dict()
 

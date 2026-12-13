@@ -99,6 +99,8 @@ class BiliSupervisor:
             raise RuntimeError("수집된 영상이 0개라 %s 를 진행할 수 없습니다. collector 에게 다른 출처(공개 API 등)를 쓰도록 다시 지시하세요." % worker)
         if worker in ws.findings and worker not in ("performance", "human_review"):
             raise RuntimeError("%s 는 이미 실행했습니다. 결과는 작업 공간에 있습니다." % worker)
+        if ws.cache.get("plan_stopped"):  # 다시 부르면 같은 조사에 또 비용이 든다
+            raise RuntimeError("창작자가 정한 방향의 자료를 찾지 못해 기획을 멈췄습니다. 다른 주제로 바꾸지 말고 submit_report 하세요.")
         self._check_human_gate(ws, worker)
         self._check_dissect_gate(ws, worker)
         ws.log("supervisor", "delegate→" + worker, instruction)
@@ -203,7 +205,7 @@ class BiliSupervisor:
 
 
 def worker_context(ws: Workspace) -> str:
-    lines = [ws.task.to_prompt(), "run_id: %s" % ws.run_id]
+    lines = [ws.task.to_prompt(), "run_id: %s" % ws.run_id, "오늘(중국 시간): %s" % ws.today]
     if ws.requested_game:
         g = ws.requested_game
         lines.append("requested_game: game_id=%s zh=%s ko=%s%s" % (

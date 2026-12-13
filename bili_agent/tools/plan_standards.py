@@ -7,6 +7,7 @@
 import re
 from typing import Any, Dict, List, Optional
 
+from .. import config
 from . import plan_rules
 
 MAX_SHOT_S = 12
@@ -37,6 +38,7 @@ STANDARDS_ZH = {
     "H10": "3 个不同标题，每个 %d–%d 字" % TITLE_LEN, "H11": "原有规则（结构、版权、数据来源、分数声明、不预测播放量）",
     "H14": "查到游戏资料时，内容至少用上 %d 条（facts 里 source_kind=web）" % MIN_WEB_FACTS,
     "H15": "引用的做法编号 [做法#c001] 必须在该游戏的 wiki 里、没有过期；二选一的做法只能用一个；复盘经验 [经验#l001] 必须在 wiki 里",
+    "H16": "创作者写了方向时：必须用上直接回答方向的事实（Q1），按方向查到的事实至少用 %d 条（查到的更少就全用）" % config.TOPIC_MIN_USED,
 }
 
 

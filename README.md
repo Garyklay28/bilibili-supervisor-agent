@@ -24,7 +24,7 @@
 ```
 
 수직 구조를 고른 이유(수평 구조와 비교), 에이전트별 코드·프롬프트·도구·DB 대응표, Aside 데이터 흐름, 가드레일은
-**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (12개, 한국어).
+**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (13개, 한국어).
 
 | 단계 | 코드 | 프롬프트 |
 |---|---|---|
@@ -33,7 +33,7 @@
 | 2 정규화 | `w2_normalizer.py` | `w2_normalizer.md` |
 | 3 점수화 | `w3_scorer.py` | — (코드만) |
 | 4 분석 | `w4_analyst.py` | `w4_analyst.md` |
-| 5 기획안 | `w5_planner.py`, `w5_researcher.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_researcher.md`, `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
+| 5 기획안 | `w5_planner.py`, `w5_researcher.py`, `w5_evaluator.py`, `agents/plan_graph.py`, `tools/plan_standards.py` | `w5_researcher.md`, `w5_researcher_topic.md`(방향이 있을 때), `w5_plan_writer.md`, `w5_plan_evaluator.md`, `w5_storyboard.md` |
 | 6 성과 기록 | `w6_performance.py` | `w6_performance.md` |
 | 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | `w7_editorial.md` (승인은 LLM 없음, 판정 뒤 의견 정리만) |
 | 8 영상 해부 | `w8_dissector.py`, `tools/aside_live.py`, `tools/live_crawl.py`, `tools/playbook.py` | `w8_dissector.md`, `w8_playbook.md` |
@@ -108,6 +108,7 @@ python main.py site-worker --once          # 지금 있는 작업 하나만
 - `.env` 에 `BILI_SITE_SUPABASE_URL`, `BILI_SITE_SUPABASE_SECRET_KEY` 필요. secret key 는 이 컴퓨터에만 둔다.
 - 사람을 기다리는 동안 다른 작업을 한다. 批准·打回 이 오면 저장해 둔 지점에서 이어 한다.
 - 크레딧 차감·환불, 하루 비용 상한($5)은 사이트 DB 함수(`bilibili/web/supabase/002_jobs.sql`)가 맡는다.
+- 창작자가 방향을 적으면 그 방향으로만 조사하고 쓴다. 자료가 모자라면 다른 주제로 바꾸지 않고 멈춘 뒤 전액 환불하고, 검색어·읽은 페이지·가까운 방향을 화면에 보여 준다(`003_research.sql` 필요).
 - 사이트 작업은 영상 해부를 하지 않고, 장기 기억을 읽기만 한다(모르는 사람의 의견이 모두의 규칙이 되지 않게).
 
 ### 장기 기억 (LLM Wiki)

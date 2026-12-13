@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 from .contracts import BiliTask
 from .tools.alias_store import AliasStore
@@ -36,6 +37,11 @@ class Workspace:
         self.cache: Dict[str, Any] = {}  # 결정적 계산 결과(보고서·DB 행 조립용)
         self.trace: List[Dict] = []
         self._t0 = time.time()
+
+    @property
+    def today(self) -> str:
+        """B站 시청자의 오늘(상하이). 모델은 날짜를 모르므로 자료·작성·评审 에 알려 준다. 저장해 두었다 이어 하면 그날 날짜."""
+        return datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
 
     # ── 데이터 ──
     @property

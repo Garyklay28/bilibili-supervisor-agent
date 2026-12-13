@@ -438,7 +438,7 @@ def test_topic_limits_block_even_full_marks(topic):
 def test_missing_topic_check_is_not_a_pass(topic):
     r = ev.judge({"scores": scores(5), "blocking_issues": [], "topic_check": topic}, HAY)
     assert not r["passed"] and r["invalid"] == ["topic_check"]
-    assert "缺少 topic_check" in ev.submission_problems({"scores": scores(5), "topic_check": topic}, HAY)
+    assert any(p.startswith("缺少 topic_check") for p in ev.submission_problems({"scores": scores(5), "topic_check": topic}, HAY))
 
 
 def test_minor_notes_never_block_but_are_shown():

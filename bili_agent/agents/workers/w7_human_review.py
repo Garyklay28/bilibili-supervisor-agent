@@ -31,6 +31,7 @@ from ...workspace import Workspace
 from ..loop import over_budget, usage_with_cost
 from ..base import WorkerSpec, submit
 from . import w5_planner
+from .w5_evaluator import CANNOT_APPROVE
 
 MAX_TOPICS = 5
 EDITOR = WorkerSpec(name="editorial", stage="7 사람 승인 · 编辑规范", db_tables=[], prompt_file="w7_editorial.md", submit_tool=submit({
@@ -98,10 +99,10 @@ def _can_rewrite(ws: Workspace, round_: int) -> bool:
 
 def can_approve(v: Dict) -> bool:
     """사람이 批准 할 수 있는가. 점수가 낮은 것은 사람이 보고 정하고(사용자 결정 2026-12-13), 아래는 여전히 막는다:
-    硬标准 미통과, 评审을 못 받음, 评审이 '점수와 상관없이 발표하면 안 되는 문제'를 찾음."""
+    硬标准 미통과, 评审을 못 받음, 评审이 '점수와 상관없이 발표하면 안 되는 문제'(방향 이탈·이미 지난 내용 포함)를 찾음."""
     rv = v.get("reviewer") or {}
     return bool((v.get("rule_check") or {}).get("passed") and rv.get("scores")
-                and not any(i["code"] == "blocking" for i in rv.get("issues") or []))
+                and not any(i["code"] in CANNOT_APPROVE for i in rv.get("issues") or []))
 
 
 def _plan_html(plan: Dict, v: Dict, round_: int, can_rewrite: bool, cost: Any) -> str:

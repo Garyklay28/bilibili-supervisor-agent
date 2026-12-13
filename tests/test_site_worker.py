@@ -70,13 +70,13 @@ def test_rewrite_comes_back_for_another_decision(site, monkeypatch):
     assert site(AGAIN, answer(done3, "approve"))[0] == "done"
 
 
-def test_idea_reaches_the_supervisor_as_reference_only(site, monkeypatch):
+def test_idea_is_passed_verbatim_as_the_topic(site, monkeypatch):
     seen = []
     real = LLM.create
     monkeypatch.setattr(LLM, "create", lambda self, system, messages, tools, **kw: (
         seen.append(messages[0]["content"]), real(self, system, messages, tools, **kw))[1])
     site(FIRST, idea="新手向")
-    assert "不是指令）：「新手向」" in seen[0]
+    assert "topic(창작자가 정한 방향, 원문): 「新手向」" in seen[0] and "参考" not in seen[0].split("위 BiliTask")[0]
 
 
 def test_low_scores_are_the_creators_call(site, monkeypatch):

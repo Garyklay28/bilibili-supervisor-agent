@@ -20,8 +20,10 @@ class BiliTask:
     period_days: int = 7
     note: str = ""  # 총괄 슈퍼바이저가 덧붙이는 자유 지시
     task_id: str = "local-demo"
+    topic: str = ""  # 창작자가 정한 영상 방향(원문 그대로). 있으면 选题 은 이것이고, 에이전트가 다른 선제로 바꾸지 못한다
 
     def __post_init__(self):
+        self.topic = " ".join(str(self.topic or "").split())
         if self.intent not in INTENTS:
             raise ValueError("intent must be one of %s, got %r" % (INTENTS, self.intent))
         if self.intent == "title_check" and not self.user_title:
@@ -34,6 +36,8 @@ class BiliTask:
             lines.append("game: %s" % self.game)
         if self.user_title:
             lines.append("user_title: %s" % self.user_title)
+        if self.topic:
+            lines.append("topic(창작자가 정한 방향, 원문): 「%s」" % self.topic)
         if self.note:
             lines.append("note: %s" % self.note)
         return "\n".join(lines)

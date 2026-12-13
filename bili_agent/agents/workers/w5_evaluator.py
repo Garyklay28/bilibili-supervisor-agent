@@ -4,6 +4,7 @@
 인용이 실제로 있는지는 코드가 확인한다. 인용이 틀린 점수는 무효(통과로 치지 않음)이다.
 점수는 '다시 쓸지' 를 정하는 데만 쓴다. 조회수 예측이 아니다.
 """
+import copy
 import json
 import re
 from typing import Dict, List, Optional
@@ -28,6 +29,9 @@ RUBRIC = {
 # 작성 담당의 설명과 촬영 세부는 보여 주지 않는다
 HIDDEN = ("rationale_zh", "score_reference", "data_sources", "plan_id", "schema", "status", "shots", "assets_needed", "ai_use")
 
+# 점수와 상관없이 사람도 批准 할 수 없는 문제. 방향에서 벗어났거나 이미 지난 내용은 점수가 높아도 쓸모가 없다(2026-12-13 실측)
+CANNOT_APPROVE = ("blocking", "direction", "expired")
+
 SUBMIT = submit({
     "scores": {"type": "array", "description": "7 个评分项各一条", "items": {"type": "object", "properties": {
         "key": {"type": "string", "enum": list(RUBRIC)}, "score": {"type": "integer", "minimum": 1, "maximum": 5},
@@ -42,11 +46,31 @@ SUBMIT = submit({
     "topic_check": {"type": "object", "description": "选题限制", "properties": {
         "audience_is_players": {"type": "boolean", "description": "内容是给玩游戏、看游戏的人看的（不是教 UP 主怎么做视频）"},
         "needs_offline_shoot": {"type": "boolean", "description": "需要线下实拍（外出、街访、活动现场、真人实景等）才能做"},
-        "reason_zh": {"type": "string"}}, "required": ["audience_is_players", "needs_offline_shoot", "reason_zh"]},
+        "expired": {"type": "boolean", "description": "按「今天」看，主要内容已经过时：讲的是已经过去的发售时间、倒计时、预下载、已结束的活动等，今天发出来没有用"},
+        "follows_direction": {"type": "boolean", "description": "只有给了「创作者定的方向」才填：标题、开头、正文讲的都是这个方向，方向里的条件（章节、人物、对象、时长、语气）也照做了。换了题、只沾边、只用一小段带过都是 false"},
+        "reason_zh": {"type": "string", "description": "哪一项不合格，就写清楚原因和对应的原文"}},
+        "required": ["audience_is_players", "needs_offline_shoot", "expired", "reason_zh"]},
     "minor": {"type": "array", "items": {"type": "string"}, "description": "不影响内容质量的小细节（镜头、字号、音效、动效等），只给人参考，没有就空数组"},
 }, ["scores", "blocking_issues", "topic_check", "minor"])
-TOPIC_RULES = (("audience_is_players", True, "面向的不是游戏玩家/观众（像在教 UP 主做视频）", "换成讲游戏本身、玩家看完有收获或有乐趣的方向"),
-               ("needs_offline_shoot", False, "需要线下实拍", "换成游戏录屏、官方素材、图示就能完成的方向"))
+# (항목, 합격 값, 문제 코드, 문제, 고치는 법, 창작자가 방향을 정했을 때 고치는 법)
+KEEP = "保留创作者定的方向，"
+TOPIC_RULES = (("audience_is_players", True, "topic", "面向的不是游戏玩家/观众（像在教 UP 主做视频）", "换成讲游戏本身、玩家看完有收获或有乐趣的方向", KEEP + "改成讲给玩家听"),
+               ("needs_offline_shoot", False, "topic", "需要线下实拍", "换成游戏录屏、官方素材、图示就能完成的方向", KEEP + "改成用游戏录屏、官方素材、图示就能完成的做法"),
+               ("expired", False, "expired", "内容已经过时", "换成今天发布仍然有用的内容", KEEP + "把已经过去的时间点换成现在还成立的内容"))
+DIRECTION_RULE = ("follows_direction", True, "direction", "没有按创作者定的方向写", "", "回到创作者的原话，标题、开头、正文都直接回答它；资料里没有的就不写，不要换题")
+
+
+def topic_rules(direction: str = "") -> tuple:
+    return TOPIC_RULES + ((DIRECTION_RULE,) if direction else ())
+
+
+def submit_tool(direction: str = "") -> Dict:
+    """방향이 있으면 follows_direction 을 반드시 채우게 한다."""
+    if not direction:
+        return SUBMIT
+    tool = copy.deepcopy(SUBMIT)
+    tool["input_schema"]["properties"]["topic_check"]["required"].insert(0, "follows_direction")
+    return tool
 
 
 def editorial_rules(game_id: Optional[str]) -> List[Dict]:
@@ -78,21 +102,21 @@ def haystack(plan: Dict) -> str:
     return "|".join(plan_standards.norm(t) for t in plan_standards.texts(plan_view(plan)))
 
 
-def _topic(inp: Dict) -> Optional[Dict]:
+def _topic(inp: Dict, direction: str = "") -> Optional[Dict]:
     t = inp.get("topic_check")
     if isinstance(t, str):
         try:
             t = json.loads(t)
         except ValueError:
             return None
-    return t if isinstance(t, dict) and all(isinstance(t.get(k), bool) for k, *_ in TOPIC_RULES) else None
+    return t if isinstance(t, dict) and all(isinstance(t.get(k), bool) for k, *_ in topic_rules(direction)) else None
 
 
-def submission_problems(inp: Dict, hay: str) -> List[str]:
+def submission_problems(inp: Dict, hay: str, direction: str = "") -> List[str]:
     rows = {r.get("key"): r for r in _rows(inp.get("scores"))}
     out = ["%s 缺少评分" % RUBRIC[k][0] for k in RUBRIC if k not in rows]
-    if _topic(inp) is None:
-        out.append("缺少 topic_check")
+    if _topic(inp, direction) is None:
+        out.append("缺少 topic_check（%s 都要填 true 或 false）" % "、".join(k for k, *_ in topic_rules(direction)))
     for k, r in rows.items():
         if k in RUBRIC and (isinstance(r.get("score"), bool) or r.get("score") not in (1, 2, 3, 4, 5)):
             out.append("%s 的分数必须是 1–5 的整数" % RUBRIC[k][0])
@@ -101,7 +125,7 @@ def submission_problems(inp: Dict, hay: str) -> List[str]:
     return out
 
 
-def judge(inp: Dict, hay: str) -> Dict:
+def judge(inp: Dict, hay: str, direction: str = "") -> Dict:
     """제출된 점수 → 통과 여부와 고칠 항목 (결정적)."""
     rows = {r.get("key"): r for r in _rows(inp.get("scores"))}
     scores, issues, invalid = [], [], []
@@ -121,12 +145,13 @@ def judge(inp: Dict, hay: str) -> Dict:
     blocking = [b for b in _rows(inp.get("blocking_issues")) if str(b.get("problem_zh") or "").strip()]
     issues += [{"code": "blocking", "field": "blocking", "location": str(b.get("location") or ""), "problem": str(b["problem_zh"]),
                 "fix_hint": str(b.get("fix_hint_zh") or "")} for b in blocking]
-    topic = _topic(inp)
+    topic = _topic(inp, direction)
     if topic is None:
         invalid.append("topic_check")
     else:
-        issues += [{"code": "topic", "field": "topic", "location": "选题", "problem": "%s：%s" % (what, topic.get("reason_zh") or ""), "fix_hint": fix}
-                   for k, want, what, fix in TOPIC_RULES if topic[k] is not want]
+        issues += [{"code": code, "field": "topic", "location": "选题", "problem": "%s：%s" % (what, topic.get("reason_zh") or ""),
+                    "fix_hint": keep if direction else fix}
+                   for k, want, code, what, fix, keep in topic_rules(direction) if topic[k] is not want]
     minor = [str(m) for m in inp["minor"] if str(m).strip()] if isinstance(inp.get("minor"), list) else []
     return {"passed": not issues and not invalid, "scores": scores, "issues": issues, "invalid": invalid, "minor": minor,
             "total": sum(x["score"] or 0 for x in scores)}
@@ -141,9 +166,11 @@ def _videos_for_review(plan: Dict, pb: Dict) -> List[Dict]:
 def evaluate(ws: Workspace, llm, plan: Dict, evidence: Dict, pb: Optional[Dict], comments: List[str]) -> Dict:
     from ..loop import run_tool_loop  # 순환 import 방지
     hay, rejected = haystack(plan), []
+    direction = ws.task.topic
+    found = (ws.cache.get("game_research") or {}) if direction else {}
 
     def check(inp: Dict) -> Optional[str]:
-        probs = submission_problems(inp, hay)
+        probs = submission_problems(inp, hay, direction)
         if probs and not rejected:  # 한 번만 다시 쓰게 하고, 그래도 틀린 항목은 무효로 둔다
             rejected.append(1)
             return "；".join(probs)
@@ -158,15 +185,19 @@ def evaluate(ws: Workspace, llm, plan: Dict, evidence: Dict, pb: Optional[Dict],
         return dict(f, evidence=e)
     facts = [fact(f) for f in plan.get("facts") or []]
     msg = {"评分标准": {k: {"名称": v[0], "1分": v[1], "3分": v[2], "5分": v[3]} for k, v in RUBRIC.items()},
+           "今天": ws.today,
+           **({"创作者定的方向(原话，绝对优先)": direction,
+               "按方向查资料的结果": [{k: q[k] for k in ("question_zh", "status")} for q in found.get("questions") or []] or None,
+               "创作者的说法和资料不一致的地方": [c["text_zh"] for c in found.get("corrections") or []] or None} if direction else {}),
            "策划案": plan_view(plan), "事实和原始数据": facts,
            "手册": {"stats": pb["stats"], "conclusions": pb["conclusions"], "videos": _videos_for_review(plan, pb)} if pb else None,
            "游戏资料(已核对原文，没有就是 null)": [{k: f[k] for k in ("id", "claim_zh", "quote")} for f in evidence.get("web", {}).values()] or None,
-           "今日热搜": list(evidence.get("hot_keyword", {})), "该游戏官方活动": list(evidence.get("activity", {}).values()),
+           **({} if direction else {"今日热搜": list(evidence.get("hot_keyword", {}))}), "该游戏官方活动": list(evidence.get("activity", {}).values()),
            "人工意见(必须已经改到)": comments,
            "编辑规范(以前人工打回意见的归纳，违反写进 blocking_issues)": editorial_rules(plan.get("game_id")) or None}
     result, warns = run_tool_loop(llm, ws, "plan_evaluator", (config.PROMPT_DIR / "w5_plan_evaluator.md").read_text(encoding="utf-8"),
-                                  [SUBMIT], {}, json.dumps(msg, ensure_ascii=False, default=str), "submit_findings", 4, terminal_check=check)
+                                  [submit_tool(direction)], {}, json.dumps(msg, ensure_ascii=False, default=str), "submit_findings", 4, terminal_check=check)
     ws.warnings += warns
     if result is None:
         return {"passed": False, "scores": [], "issues": [], "invalid": list(RUBRIC), "total": 0}
-    return judge(result, hay)
+    return judge(result, hay, direction)
