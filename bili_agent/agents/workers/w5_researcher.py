@@ -151,7 +151,7 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
     ws.cache["game_research"] = out
     reused = sum(1 for f in facts if f.get("wiki_id"))
     ws.log("researcher", "facts", "kept=%d (wiki %d) dropped=%d pages=%d" % (len(facts), reused, len(dropped), len(pages)), ok=bool(facts))
-    if config.WIKI:
+    if config.WIKI and config.WIKI_WRITE:
         w = wiki.ingest_facts(game, facts, ws.run_id)
         out["wiki"] = dict(w, reused=reused)
         ws.log("researcher", "wiki", "새 %d · 다시 확인 %d · 가져다 씀 %d%s" % (

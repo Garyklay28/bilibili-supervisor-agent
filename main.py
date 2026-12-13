@@ -172,6 +172,9 @@ def main() -> int:
         return cmd_wiki(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "register-upload":
         return cmd_register(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "site-worker":
+        from bili_agent import site_worker
+        return site_worker.main(sys.argv[2:])
     resume = len(sys.argv) > 1 and sys.argv[1] == "resume"
     argv = sys.argv[2:] if resume else sys.argv[1:]
     ap = argparse.ArgumentParser(description="빌리빌리 서브 슈퍼바이저 (수직 구조, 에이전트 6개 + 사람 승인)")

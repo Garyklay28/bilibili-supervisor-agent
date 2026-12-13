@@ -316,9 +316,10 @@ def test_truncated_output_is_not_a_submission():
 
 
 # ── 사람과 이어지는 부분 ─────────────────────────────────────
-def test_failed_plan_offers_no_approval_and_cost_cap_hides_rewrite(go, monkeypatch):  # noqa: F811
+def test_low_scores_still_offer_approval_and_cost_cap_hides_rewrite(go, monkeypatch):  # noqa: F811
     d, n8n, llm, _ = go(PRE + [ASK, PLAN, ASK, DONE], [(first, ""), (pick(hr.GIVE_UP), "")], reviewer_passes_from=99)
-    assert n8n.sent[1]["choices"] == [hr.REWRITE, hr.GIVE_UP] and "① 选题价值：2 分" in n8n.sent[1]["html"]
+    assert n8n.sent[1]["choices"] == [hr.APPROVE, hr.REWRITE, hr.GIVE_UP]     # 점수 미달은 사람이 보고 정한다
+    assert "① 选题价值：2 分" in n8n.sent[1]["html"] and "没有全部达标" in n8n.sent[1]["html"]
     monkeypatch.setattr(config, "PLAN_BUDGET_USD", 0.0)
     d, n8n, llm, _ = go(PRE + [ASK, PLAN, ASK, DONE], [(first, ""), (pick(hr.APPROVE), "")])
     assert n8n.sent[1]["choices"] == [hr.APPROVE, hr.GIVE_UP]

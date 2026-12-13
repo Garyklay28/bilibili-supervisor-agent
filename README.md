@@ -96,6 +96,20 @@ python main.py resume --checkpoint outputs/pending/<run_id>.json  # 답이 늦�
 
 `.env` 의 `BILI_HUMAN_REVIEW=0` 이면 꺼진다(기존 6개 에이전트 흐름). 자세한 내용: [docs/architecture.md](docs/architecture.md) 2-1.
 
+### 웹사이트 작업자 (B站 사이트)
+
+사이트(`game-inspiration-platform/bilibili/web`)에서 창작자가 만든 작업을 이 컴퓨터가 가져와 실행한다. 승인은 n8n 대신 사이트 화면에서 받는다.
+
+```bash
+caffeinate -i python main.py site-worker   # 켜 두는 동안 작업을 받는다 (잠자기 방지). 끝내기 Ctrl+C → 하던 작업은 환불
+python main.py site-worker --once          # 지금 있는 작업 하나만
+```
+
+- `.env` 에 `BILI_SITE_SUPABASE_URL`, `BILI_SITE_SUPABASE_SECRET_KEY` 필요. secret key 는 이 컴퓨터에만 둔다.
+- 사람을 기다리는 동안 다른 작업을 한다. 批准·打回 이 오면 저장해 둔 지점에서 이어 한다.
+- 크레딧 차감·환불, 하루 비용 상한($5)은 사이트 DB 함수(`bilibili/web/supabase/002_jobs.sql`)가 맡는다.
+- 사이트 작업은 영상 해부를 하지 않고, 장기 기억을 읽기만 한다(모르는 사람의 의견이 모두의 규칙이 되지 않게).
+
 ### 장기 기억 (LLM Wiki)
 
 ```bash

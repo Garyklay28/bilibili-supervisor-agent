@@ -250,7 +250,7 @@ def build_report(ws: Workspace, summary_ko: str) -> BiliReport:
 
     plan, validation = assemble_plan(ws), ws.cache.get("plan_validation")
     if plan is not None:
-        machine_ok = bool(validation and validation["passed"])
+        machine_ok = bool(validation and (hr.can_approve(validation) if config.HUMAN_REVIEW else validation["passed"]))
         human_ok = hr.plan_approved(ws) if config.HUMAN_REVIEW else True
         plan["status"] = "validated" if machine_ok and human_ok else "needs_review"
         if not machine_ok:

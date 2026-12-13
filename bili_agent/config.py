@@ -81,6 +81,8 @@ PLAN_GRAPH_DB = ROOT_DIR / "outputs" / "plan_graph.sqlite"             # 사람�
 # ── 장기 기억 (LLM Wiki, data/wiki/) ─────────────────────
 # 켜면 해부한 手册 의 共性·单例 을 게임별 페이지에 쌓고, 다음 기획안이 그것을 읽는다(코드만, 비용 없음).
 WIKI = os.getenv("BILI_WIKI", "1") == "1"
+# 0 이면 읽기만 한다. 웹사이트 작업은 항상 읽기만: 모르는 사람의 의견이 모두의 기획안 규칙이 되거나 저장소 파일이 바뀌지 않게 한다.
+WIKI_WRITE = os.getenv("BILI_WIKI_WRITE", "1") == "1"
 WIKI_DIR = Path(os.getenv("BILI_WIKI_DIR", "").strip() or DATA_DIR / "wiki")
 WIKI_STALE_DAYS = int(os.getenv("BILI_WIKI_STALE_DAYS", "60"))  # 이 기간 새 영상으로 확인되지 않은 결론은 过期
 WIKI_PLANNER_LIMIT = int(os.getenv("BILI_WIKI_PLANNER_LIMIT", "10"))  # 기획안에 넘기는 결론 수
@@ -96,6 +98,12 @@ REVIEW_SECRET = os.getenv("BILI_REVIEW_SECRET", "")
 REVIEW_WAIT_MIN = float(os.getenv("BILI_REVIEW_WAIT_MIN", "30"))  # 이만큼 기다려도 답이 없으면 저장하고 멈춘다 (main.py resume)
 REVIEW_POLL_S = float(os.getenv("BILI_REVIEW_POLL_S", "5"))
 PENDING_DIR = ROOT_DIR / "outputs" / "pending"
+
+# ── B站 웹사이트 작업자 (main.py site-worker) ─────────────
+# 사이트 전용 Supabase. 아래 팀 공용 DB 와는 별개라 이름을 따로 쓴다. SECRET_KEY 는 이 컴퓨터의 .env 에만 둔다.
+SITE_SUPABASE_URL = os.getenv("BILI_SITE_SUPABASE_URL", "").strip().rstrip("/")
+SITE_SUPABASE_SECRET_KEY = os.getenv("BILI_SITE_SUPABASE_SECRET_KEY", "").strip()
+SITE_DIR = ROOT_DIR / "outputs" / "site"  # 작업별 결과 사본
 
 # ── Supabase (선택) ──────────────────────────────────────
 # 두 값이 모두 있으면 별칭 사전을 Supabase에서 읽고, 없으면 data/alias_dictionary.json 사용
