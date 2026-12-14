@@ -540,3 +540,28 @@ def test_failed_storyboard_can_be_resumed_without_asking_again(go, monkeypatch):
     r = BiliSupervisor(llm=LLM([ASK, DONE]), alias_store=AliasStore.load()).resume(Path(d["resume_from"])).to_dict()
     assert r["plan"]["status"] == "validated" and len(r["plan"]["shots"]) == 10 and r["resume_from"] is None
     assert len([p for p in n8n.sent if p["stage"] == "plan"]) == 1 and not Path(d["resume_from"]).exists()
+
+
+# ── H17 확정된 결론 (2026-12-14 사용자: 확인할 수 없는 논쟁을 영상에서 늘어놓지 않는다) ─────
+@pytest.mark.parametrize("text", [  # 실제 GTA6 기획안에서 나온 말
+    "有来源说做完《What's in the bag?》后房子开放；也有玩家反馈，第二章地板互动不可用。", "没提示的话就等第三章。有来源实测，红区消失。",
+    "各家说法不统一，我只告诉你有这些报告。", "金额有分歧：一说始终 $5,000，一说等于你存的数额。", "数额：来源说法不一", "这点尚未证实", "这点我没法下定论。",
+    "有些观点认为该存，而又有些观点认为不该存", "帮大家验证数额到底固定不固定", "据说能拿两次", "这个我还没查到", "目前没有定论"])
+def test_wavering_lines_are_caught(text):
+    assert ps.hedge(text)
+
+
+@pytest.mark.parametrize("text", [
+    "第二章就能回去取，从北边绕进去。", "很多人以为存得越多拿得越多，其实固定 $5,000。", "急用钱第二章去，想省事第三章去。", "数据说明这把武器更强", "根据传送点的位置，往左走",
+    "没有人说话的时候按三角", "你是第二章就取了，还是等到第三章？", "他手里有证据说明自己没撒谎", "有攻略的同学可以跳过", "地图上有说明", "再确认一次就能取走", "未确认订单会自动取消"])
+def test_settled_lines_are_left_alone(text):
+    assert not ps.hedge(text)
+
+
+def test_wavering_plan_is_rejected_unless_the_topic_is_a_debate():
+    waver = bad(lambda p: p["script_sections"][2].update(points_zh=p["script_sections"][2]["points_zh"] + "这点各家说法不统一。"))
+    e = [x for x in ps.check(waver, EVIDENCE)["errors"] if x["code"] == "H17"]
+    assert e and e[0]["location"] == "正文" and "说法不统一" in e[0]["problem"]
+    assert "H17" not in {x["code"] for x in ps.check(waver, EVIDENCE, settled=False)["errors"]}
+    shot = bad(lambda p: p["shots"][2].update(line_zh="有玩家说能拿两次"))
+    assert "H17" in {x["code"] for x in ps.check_shots(shot)["errors"]} and "H17" not in {x["code"] for x in ps.check_shots(shot, False)["errors"]}

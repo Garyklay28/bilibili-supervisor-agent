@@ -258,6 +258,60 @@ def test_side_facts_do_not_make_up_for_the_direction_itself():
     assert len(r["facts"]) == 3 and r["questions"][0]["status"] == rs.MISSING and not r["enough"]
 
 
+# ── 엇갈린 자료는 조사에서 판정한다 (2026-12-14 사용자: 시청자는 정해진 결론을 보러 온다) ──
+def said(*facts, q3="会员1800美元", **kw):
+    """Q3 의 답을 골라 쓴 제출."""
+    a = answer(*facts, **kw)
+    a.content[-1].input["questions"][2]["answer_zh"] = q3
+    return a
+
+
+FREE = {"claim_zh": "会员免费", "url": U, "quote": "Membership costs", "question_id": "Q3"}
+
+
+def test_conflict_is_sent_back_to_be_settled():
+    r, _, llm = run(said(WHERE, HOW, PRICE, FREE, q3="各家说法不一：有的说1800，有的说免费", before=ENOUGH),
+                    said(dict(FREE, overruled_zh="和价目表的原文矛盾，是转述")))
+    back = llm.calls[1][1][-1]["content"][0]["content"]
+    assert "还没有定论" in back and "Q3 问题Q3" in back and "overruled_zh" in back
+    assert "会员免费" not in [f["claim_zh"] for f in r["facts"]] and len(r["facts"]) == 3  # 받아 둔 사실을 뒤집었다
+    assert r["overruled"] == [{"claim_zh": "会员免费", "url": U, "quote": "Membership costs", "why_zh": "和价目表的原文矛盾，是转述"}]
+    assert not r["questions"][2]["unsettled"] and r["questions"][2]["facts"] == ["G3"]
+
+
+def test_both_sides_overruled_leaves_the_question_unanswered():
+    no = {"overruled_zh": "两边都没有实测"}
+    r, _, llm = run(answer(WHERE, HOW, dict(HOW, claim_zh="三个动作就够"), dict(PRICE, **no), dict(FREE, **no), before=ENOUGH))
+    assert r["questions"][2]["status"] == rs.MISSING and r["enough"] and len(r["overruled"]) == 2
+
+
+def test_unsettled_after_retry_is_marked_for_the_writer():
+    waver = "说法不一致"
+    r, ws, llm = run(said(WHERE, HOW, PRICE, q3=waver, before=ENOUGH), said(q3=waver))
+    assert len(llm.calls) == 2 and r["questions"][2]["unsettled"]
+    ws.cache["game_research"] = r
+    assert "没有定论" in w5.questions_view(r)[2] and "没有定论" not in w5.questions_view(r)[0]
+
+
+def test_who_said_it_does_not_belong_in_a_fact():
+    r, _, llm = run(answer(WHERE, HOW, PRICE, dict(HOW, claim_zh="有玩家反馈每天练3个动作"), before=ENOUGH), answer(dict(HOW, claim_zh="一天3个动作就够")))
+    assert "只写事实本身" in llm.calls[1][1][-1]["content"][0]["content"]
+    assert [f["claim_zh"] for f in r["facts"]][-1] == "一天3个动作就够" and len(r["facts"]) == 4
+
+
+def test_overruling_an_old_fact_does_not_reuse_its_number():
+    _, ws, _ = run(answer(WHERE, HOW, PRICE, before=ENOUGH))
+    new = dict(HOW, claim_zh="三个动作就够")
+    r, _, _ = run(answer(dict(PRICE, overruled_zh="过时"), dict(new, quote="Three exercises is often enough"), qs=QS, before=searched(pages=1)), ws=ws, comments=["会员别写了"])
+    assert [f["id"] for f in r["facts"]] == ["G1", "G2", "G4"] and [o["why_zh"] for o in r["overruled"]] == ["过时"]
+
+
+def test_debate_direction_keeps_both_sides(monkeypatch):
+    monkeypatch.setattr("tests.test_research_topic.TOPIC", "健身房会员免费的传闻是真的吗")
+    r, _, llm = run(said(WHERE, HOW, PRICE, dict(FREE, claim_zh="有玩家说会员免费"), q3="说法不一", before=ENOUGH))
+    assert len(llm.calls) == 1 and len(r["facts"]) == 4 and not r["questions"][2]["unsettled"]
+
+
 def test_creative_direction_needs_no_facts():
     r, _, _ = run(answer(qs=NONE, kind=rs.CREATIVE, before=ENOUGH))
     assert r["enough"] and r["kind"] == rs.CREATIVE

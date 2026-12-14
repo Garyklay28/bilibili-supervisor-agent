@@ -1,24 +1,27 @@
 """B站 웹사이트 작업자: 사이트에서 만든 작업을 이 컴퓨터에서 실행하고 결과를 돌려준다.
 
     caffeinate -i python main.py site-worker        # 켜 두는 동안 작업을 받는다 (Ctrl+C 로 종료)
-    python main.py site-worker --once               # 지금 있는 작업 하나만
+    python main.py site-worker --once               # 지금 있는 작업(없으면 영상) 하나만
 
   사이트(create_job) → jobs 표 → claim_job → 슈퍼바이저 실행 → finish_run(awaiting)
                                       └ 批准·打回 하면 다시 같은 길 → 저장해 둔 지점에서 이어서(resume)
 
 - 에이전트 파이프라인은 그대로 쓴다. 사람 승인 창구만 n8n 대신 웹사이트(SiteReview)로 바꿔 끼운다.
 - 사람을 기다리는 동안 이 프로그램은 다른 작업을 한다. 이어 할 지점은 outputs/pending/<run_id>.json 과 plan_graph.sqlite.
+- 자동 영상(自动成片)은 한 편에 15~20분 걸려 따로 도는 줄(site_film.py)에서 기획안과 동시에 만든다.
 - 크레딧 차감·환불·하루 비용 상한은 DB 함수(사이트 저장소 supabase/002_jobs.sql)가 맡는다. 여기서는 성공/실패만 알린다.
 - 창작자가 쓴 글(방향·의견)은 이 작업에만 쓰고 장기 기억(wiki)에는 쌓지 않는다.
 """
 import argparse
 import json
 import re
+import signal
 import threading
 import time
 import traceback
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config
@@ -65,6 +68,22 @@ class SiteDB:
                 return json.loads(r.read().decode("utf-8") or "null")
         except urllib.error.HTTPError as exc:
             raise RuntimeError("%s: HTTP %s %s" % (name, exc.code, exc.read().decode("utf-8", "replace")[:300])) from exc
+
+    def _storage(self, method: str, path: str, data: bytes, kind: str, timeout: float) -> None:
+        req = urllib.request.Request("%s/storage/v1/object/%s" % (self.url, path), data=data, method=method,
+                                     headers=dict(self.headers, **{"Content-Type": kind, "x-upsert": "true", "Cache-Control": "max-age=3600"}))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                r.read()
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError("storage %s: HTTP %s %s" % (method, exc.code, exc.read().decode("utf-8", "replace")[:300])) from exc
+
+    def upload(self, path: str, file: Path, kind: str) -> None:
+        """비공개 버킷 films 에 올린다."""
+        self._storage("POST", "films/" + path, file.read_bytes(), kind, 900)
+
+    def remove(self, paths: List[str]) -> None:
+        self._storage("DELETE", "films", json.dumps({"prefixes": paths}).encode(), "application/json", 60)
 
 
 class SiteReview:
@@ -123,28 +142,47 @@ def research_for_site(ws) -> Optional[Dict]:
     return {"direction": r.get("direction") or "", "topic_zh": r["topic_zh"], "facts": len(r["facts"]), "enough": r.get("enough", True),
             "questions": [{"question_zh": q["question_zh"], "status": q["status"], "sites": q["sites"], "facts": show(q["facts"]),
                            "missing_zh": "" if q["status"] == FOUND else q.get("missing_zh") or ""} for q in r.get("questions") or []],
+            "overruled": [{k: f[k] for k in ("claim_zh", "url", "why_zh")} for f in r.get("overruled") or []],
             "corrections": [c["text_zh"] for c in r.get("corrections") or []], "alternatives_zh": r.get("alternatives_zh") or [],
             "searches": list(dict.fromkeys(r.get("searches") or [])), "pages": [{"title": p["title"], "url": p["url"]} for p in r.get("pages") or []]}
 
 
-class Heart(threading.Thread):
-    """실행하는 동안 단계와 비용을 사이트에 알린다."""
+class Beat(threading.Thread):
+    """실행하는 동안 10초마다 send() 로 살아 있음을 알린다."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.done = threading.Event()
+
+    def send(self) -> None:
+        raise NotImplementedError
+
+    def run(self) -> None:
+        while not self.done.wait(BEAT_S):
+            try:
+                self.send()
+            except Exception as exc:  # 신호 한 번을 놓쳐도 작업은 계속한다
+                print("! 신호 실패: %s" % exc, flush=True)
+
+    def stop(self) -> None:
+        self.done.set()
+        self.join(timeout=35)
+
+
+class Heart(Beat):
+    """기획안: 지나온 단계와 비용."""
 
     def __init__(self, db: SiteDB, run: int, sup: BiliSupervisor, base_cost: float):
-        super().__init__(daemon=True)
-        self.db, self.run_no, self.sup, self.base, self.done = db, run, sup, base_cost, threading.Event()
+        super().__init__()
+        self.db, self.run_no, self.sup, self.base = db, run, sup, base_cost
 
     def cost(self) -> float:
         ws = self.sup.last_ws
         return round(max((usage_with_cost(ws).get("estimated_cost_usd") or 0) - self.base, 0), 4) if ws else 0
 
-    def run(self) -> None:
-        while not self.done.wait(BEAT_S):
-            try:
-                ws = self.sup.last_ws
-                self.db.rpc("job_beat", p_run=self.run_no, p_progress=stages(list(ws.trace)) if ws else [], p_cost=self.cost())
-            except Exception as exc:  # 신호 한 번을 놓쳐도 작업은 계속한다
-                print("! 신호 실패: %s" % exc, flush=True)
+    def send(self) -> None:
+        ws = self.sup.last_ws
+        self.db.rpc("job_beat", p_run=self.run_no, p_progress=stages(list(ws.trace)) if ws else [], p_cost=self.cost())
 
 
 def outcome(sup: BiliSupervisor, decision: Optional[Dict]) -> Dict:
@@ -165,15 +203,18 @@ def outcome(sup: BiliSupervisor, decision: Optional[Dict]) -> Dict:
     return {"p_outcome": "failed", "p_error": "rewrite_failed" if decision else "no_review"}
 
 
-def _finish(db: SiteDB, run: int, **kw) -> None:
+def finish(db: SiteDB, run: int, fn: str = "finish_run", **kw) -> bool:
+    """결과를 보낸다. 사이트가 이 실행을 이미 실패로 처리했거나 끝내 보내지 못했으면 False."""
     for wait in (2, 5, 15, 30, 60, 0):  # 비용을 들여 만든 결과라 네트워크가 잠깐 끊겨도 버리지 않는다
         try:
-            if db.rpc("finish_run", p_run=run, **kw) is False:
-                print("! 사이트가 이 실행을 이미 실패로 처리했습니다 (오래 신호가 없었음). 결과는 outputs/site 에 있습니다", flush=True)
-            return
+            if db.rpc(fn, p_run=run, **kw) is False:
+                print("! 사이트가 이 실행을 이미 실패로 처리했습니다 (오래 신호가 없었음). 결과는 outputs 에 남아 있습니다", flush=True)
+                return False
+            return True
         except Exception as exc:
             print("! 결과 전송 실패: %s" % exc, flush=True)
             time.sleep(wait)
+    return False
 
 
 def run_job(db: SiteDB, job: Dict, make_supervisor: Callable[[], BiliSupervisor] = BiliSupervisor) -> str:
@@ -213,9 +254,8 @@ def run_job(db: SiteDB, job: Dict, make_supervisor: Callable[[], BiliSupervisor]
         result = {"p_outcome": "failed", "p_error": "error"}
     finally:  # Ctrl+C 로 꺼도 환불은 하고 나간다
         if heart:
-            heart.done.set()
-            heart.join(timeout=35)
-        _finish(db, run, p_cost=heart.cost() if heart else 0, p_run_id=run_id, **result)
+            heart.stop()
+        finish(db, run, p_cost=heart.cost() if heart else 0, p_run_id=run_id, **result)
     return result["p_outcome"]
 
 
@@ -232,6 +272,9 @@ def main(argv: List[str]) -> int:
     configure()
     db = SiteDB(config.SITE_SUPABASE_URL, config.SITE_SUPABASE_SECRET_KEY)
     AliasStore.load()  # 설정이 잘못됐으면 작업을 받기 전에 멈춘다
+    from . import site_film
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # 종료 신호도 Ctrl+C 와 같이: 환불하고 나간다
+    films = None if args.once else site_film.start(db)
     print("B站 웹사이트 작업을 기다립니다 (끝내기 Ctrl+C)", flush=True)
     try:
         while True:
@@ -247,9 +290,11 @@ def main(argv: List[str]) -> int:
                 t0 = time.time()
                 print("■ %s %s (%d초)" % (job["job_id"][:8], run_job(db, job), time.time() - t0), flush=True)
             if args.once:
-                return 0
+                return 0 if job else site_film.one(db)
             if not job:
                 time.sleep(POLL_S)
     except KeyboardInterrupt:
-        print("\n작업자를 껐습니다")
+        print("\n끄는 중입니다. 만들던 영상은 멈추고 크레딧을 돌려줍니다", flush=True)
+        site_film.stop(films)
+        print("작업자를 껐습니다", flush=True)
         return 0

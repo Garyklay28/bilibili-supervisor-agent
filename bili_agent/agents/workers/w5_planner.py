@@ -80,8 +80,14 @@ def research_view(ws: Workspace, game_id: Optional[str]) -> Optional[Dict]:
 def questions_view(r: Dict) -> List[Dict]:
     """방향을 나눈 질문과 그 답을 받치는 사실 번호. answer_zh 는 넣지 않는다: 코드가 원문과 대조하지 못한 글이라
     그대로 기획안에 들어가면 안 된다(2026-12-13 실측: 원문과 반대로 요약한 문장이 있었다). 못 찾은 질문은 무엇이 없는지만 알려 준다."""
-    return [dict({k: q[k] for k in ("id", "question_zh", "status", "facts", "sites")}, **({"缺什么": q.get("missing_zh") or ""} if q["status"] != FOUND else {}))
+    return [dict({k: q[k] for k in ("id", "question_zh", "status", "facts", "sites")}, **({"缺什么": q.get("missing_zh") or ""} if q["status"] != FOUND else {}),
+                 **({"没有定论": "只讲这些事实都一致的部分，不一致的不讲"} if q.get("unsettled") else {}))
             for q in r["questions"]]
+
+
+def settled(ws: Workspace) -> bool:
+    """H17 을 볼 것인가. 창작자의 방향이 논쟁·소문 자체를 다루면 보지 않는다."""
+    return not plan_standards.DEBATE.search(ws.task.topic or "")
 
 
 def research_brief(ws: Workspace, game: Dict, instruction: str) -> Dict:
@@ -189,7 +195,7 @@ def rule_check(ws: Workspace) -> Dict:
     """硬标准 + 사람이 정한 게임인지."""
     plan = assemble_plan(ws)
     has_activity = bool(official_activities(ws, plan["game_id"]))
-    result = plan_standards.check(plan, evidence(ws, plan["game_id"]), playbook_for(ws, plan["game_id"]), has_activity)
+    result = plan_standards.check(plan, evidence(ws, plan["game_id"]), playbook_for(ws, plan["game_id"]), has_activity, settled(ws))
     want = approved_game(ws)
     if want and plan["game_id"] != want:
         result = dict(result, passed=False, errors=result["errors"] + [
@@ -350,7 +356,7 @@ def storyboard(ws: Workspace, llm, comments: List[str]) -> Optional[Tuple[Dict, 
         return number_shots({k: v for k, v in coerce(inp).items() if k in SHOT_PROPS})
 
     def check(inp: Dict) -> Optional[str]:
-        errs = plan_standards.check_shots(dict(plan, **clean(inp)))["errors"]
+        errs = plan_standards.check_shots(dict(plan, **clean(inp)), settled(ws))["errors"]
         if errs and not rejected:  # 한 번만 다시 내게 하고, 그래도 남으면 결과에 표시한다
             rejected.append(1)
             return "；".join("%s：%s（%s）" % (e["location"], e["problem"], e["fix_hint"]) for e in errs)
@@ -362,7 +368,7 @@ def storyboard(ws: Workspace, llm, comments: List[str]) -> Optional[Tuple[Dict, 
                                   json.dumps(msg, ensure_ascii=False, default=str), "submit_findings", 3, terminal_check=check)
     ws.warnings += warns
     fields = clean(result) if result else {}
-    return (fields, plan_standards.check_shots(dict(plan, **fields))) if fields.get("shots") else None
+    return (fields, plan_standards.check_shots(dict(plan, **fields), settled(ws))) if fields.get("shots") else None
 
 
 def _sub(ws: Workspace, llm, spec: WorkerSpec, message: str) -> Optional[Dict]:

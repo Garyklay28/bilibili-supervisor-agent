@@ -24,8 +24,23 @@ NEW_FIELDS = ["audience_promise_zh", "reference_videos", "interaction_points", "
 PLACEHOLDER = re.compile(r"待核实|待确认|待定|待补|待查|根据情况|视情况|视具体|制作前(再|须|需)|拍摄前(再|须|需)|后续再定|此处(填|插入|放)|占位|TBD|TODO|[X×]{2,}",
                          re.I)
 LEAKED_JSON = re.compile(r'"\s*,\s*"[a-z][a-z_]{3,}"\s*:')  # 2026-12-03 실측: rationale_zh 안에 다음 필드가 글자로 섞여 들어옴
+# H17. 2026-12-14 사용자: 시청자는 정해진 결론을 보러 온다. 확인할 수 없는 "누구는 이렇다, 누구는 저렇다" 를 영상에서 늘어놓지 않는다.
+# 엇갈린 자료는 조사 담당이 판정하고(w5_researcher 의 overruled_zh), 끝내 모르는 것은 영상에서 뺀다.
+_WHO = "(?:来源|攻略站?|网站|站点|玩家|网友|人|指南|资料|报告|报道|文章|帖子|博主|观点|说法|看法|意见)"
+HEDGE = re.compile("|".join([
+    r"(?<!没)(?:也有|还有|另有|有的|有些|有|某些|某|一些|部分|另一些|另一)%s[^，。；！？\n]{0,8}?(?:说|称|反馈|认为|实测|表示|提到|报告|指出|反映|显示)" % _WHO,
+    r"(?:来源|说法|各家|观点|攻略|资料|答案|意见)[^，。；！？\n]{0,6}?(?:不一|不统一|不相同|有分歧|打架|矛盾|有出入|对不上)",
+    r"(?:有|存在)(?:一定|一些)?分歧|(?:尚|仍|存在)有?争议|众说纷纭|各说各话|各执一词|一说[^。；\n]{1,40}一说|单一来源",
+    r"(?:未|尚未|还没有?|没有|没|无法|未能|未经)(?:被|得到|经过|完全|官方)*(?:证实|核实|验证|考证)|(?:尚未|未经|官方未|官方没有?)确认",
+    r"(?<![数根占依证凭])据(?:说|称|传(?!送)|报道|标题|爆料|网传|了解)|网传",
+    r"(?:没法|无法|不能|不敢|难以|没办法|很难)(?:给出|给|下|有)?(?:一个)?(?:明确|确定|最终)?的?(?:定论|结论|打包票)|不下定论|(?:没有|尚无|暂无|没)(?:一个)?(?:定论|统一的?(?:说法|答案|结论)|确切的?(?:说法|答案))",
+    r"(?:我|这点|暂时|目前)(?:也|还|都)*(?:没查到|没找到|不确定|说不准)|说不准|仅供参考",
+    r"[帮替](?:我们?|大家|忙)?(?:一起)?[^，。！？\n]{0,6}(?:验证|核实|证实)",
+]))
+DEBATE = re.compile("争议|争论|传闻|传言|爆料|谣言|流言|辟谣|真假|怎么看|讨论|观点")  # 방향 자체가 논쟁·소문이면 엇갈린 말이 곧 내용이다
 SECTION_TIMING = re.compile(r"之间有空档或重叠|^最后一段结束于|的起止时间无效")
 SHOT_RULES_ZH = {"H5": "没有占位话", "H7": "画面、屏幕文字、素材里不模拟弹幕（弹幕是 B站自带的功能；口播里请观众发弹幕可以）",
+                 "H17": "台词和屏幕文字只讲确定的结论，不说「有来源说…」「说法不一」「尚未证实」",
                  "H12": "不用别人的视频，除非写明授权", "H13": "用到 AI 配音或 AI 画面时写明 AI 声明"}
 SHOT_NOTES_ZH = {  # 参考, 어겨도 통과에 영향 없음
     "H1": "分镜首尾相接，总长等于目标时长（误差 ≤1 秒）", "H2": "普通镜头 ≤%d 秒，前 %d 秒至少 %d 个镜头" % (MAX_SHOT_S, OPENING_S, OPENING_SHOTS),
@@ -39,6 +54,7 @@ STANDARDS_ZH = {
     "H14": "查到游戏资料时，内容至少用上 %d 条（facts 里 source_kind=web）" % MIN_WEB_FACTS,
     "H15": "引用的做法编号 [做法#c001] 必须在该游戏的 wiki 里、没有过期；二选一的做法只能用一个；复盘经验 [经验#l001] 必须在 wiki 里",
     "H16": "创作者写了方向时：必须用上直接回答方向的事实（Q1），按方向查到的事实至少用 %d 条（查到的更少就全用）" % config.TOPIC_MIN_USED,
+    "H17": "观众看到和听到的话只给一个确定的结论：不说「有来源说…也有玩家说…」「说法不一」「尚未证实」「没法下定论」，也不请观众帮忙验证事实。没有定论的内容不讲",
 }
 
 
@@ -78,6 +94,21 @@ def evidence_index(videos: List[Dict], activities: List[Dict], keywords: List[Di
             "web": {f["id"]: f for f in (research or {}).get("facts") or []}}
 
 
+def hedge(text: Any) -> str:
+    """결론 없이 흔들리는 말. 없으면 빈 글."""
+    m = HEDGE.search(str(text or ""))
+    return m.group(0) if m else ""
+
+
+def _settled(where: List, err) -> None:
+    """H17. where: [(필드, 자리, 글)]"""
+    for field, loc, text in where:
+        bad = hedge(text)
+        if bad:
+            err("H17", field, loc, "观众要的是确定的结论，这里在摇摆：「%s」" % bad,
+                "直接讲结论。没有定论的内容整段删掉，不要换个说法留着；要纠正误解就写「很多人以为…其实…」")
+
+
 def _dicts(x: Any) -> List[Dict]:
     return [i for i in x if isinstance(i, dict)] if isinstance(x, list) else []
 
@@ -114,7 +145,7 @@ def _text_rules(part: Dict, err) -> None:
             err("FORMAT", key, key, "文字里混进了别的字段的 JSON（…\",\"字段\":…）", "重新提交这个字段的干净文字，混进去的内容放回它自己的字段")
 
 
-def check_shots(plan: Dict) -> Dict:
+def check_shots(plan: Dict, settled: bool = True) -> Dict:
     """批准 뒤에 쓴 分镜 검사 {passed, errors[], warnings[]}: errors 는 다시 내게 하는 것(版权·AI 声明·弹幕·占位话·예측), warnings 는 H1–H4 提醒."""
     errors, notes, err, note = _recorder()
     total = _num(plan.get("target_duration_sec")) or 0
@@ -168,6 +199,8 @@ def check_shots(plan: Dict) -> Dict:
             err("H7", "assets_needed", str(a.get("asset_zh")), "素材里有自制弹幕", "删掉这个素材")
 
     _text_rules(part, err)
+    if settled:
+        _settled([("shots", "镜头%s" % s.get("no", i + 1), "%s\n%s" % (s.get("line_zh") or "", s.get("screen_text_zh") or "")) for i, s in enumerate(shots)], err)
     for phrase in plan_rules.find_prediction_phrases(" ".join(texts(part))):
         err("H11", "shots", "分镜", "出现播放量/反响预测类表述: 「%s」" % phrase)
 
@@ -180,8 +213,9 @@ def check_shots(plan: Dict) -> Dict:
     return {"passed": not errors, "errors": errors, "warnings": notes}
 
 
-def check(plan: Dict, evidence: Dict[str, Dict], playbook: Optional[Dict] = None, require_activity_tag: bool = False) -> Dict:
-    """내용 기획 검사 {passed, errors[], warnings[]}. 分镜 은 보지 않는다(批准 뒤에 쓴다). 모양이 잘못된 값이 들어와도 예외를 내지 않고 오류로 남긴다."""
+def check(plan: Dict, evidence: Dict[str, Dict], playbook: Optional[Dict] = None, require_activity_tag: bool = False, settled: bool = True) -> Dict:
+    """settled=False: 창작자의 방향이 논쟁·소문 자체라 엇갈린 말을 다뤄도 된다(H17 을 보지 않는다).
+    내용 기획 검사 {passed, errors[], warnings[]}. 分镜 은 보지 않는다(批准 뒤에 쓴다). 모양이 잘못된 값이 들어와도 예외를 내지 않고 오류로 남긴다."""
     plan = {k: v for k, v in plan.items() if k not in SHOT_FIELDS}
     try:
         base = plan_rules.check_plan(plan, require_activity_tag=require_activity_tag)
@@ -195,6 +229,13 @@ def check(plan: Dict, evidence: Dict[str, Dict], playbook: Optional[Dict] = None
     if not str(plan.get("audience_promise_zh") or "").strip():
         err("AUDIENCE", "audience_promise_zh", "audience_promise_zh", "没写给谁看、看完得到什么")
     _text_rules(plan, err)
+    if settled:
+        brief = plan.get("thumbnail_brief") if isinstance(plan.get("thumbnail_brief"), dict) else {}
+        _settled([("hooks", "钩子 %s" % h.get("type"), h.get("line_zh")) for h in _dicts(plan.get("hooks"))] +
+                 [("script_sections", str(s.get("section")), s.get("points_zh")) for s in _dicts(plan.get("script_sections"))] +
+                 [("titles", "标题", t) for t in (plan.get("titles") if isinstance(plan.get("titles"), list) else [])] +
+                 [("thumbnail_brief", "封面文字", brief.get("text_zh"))] +
+                 [("interaction_points", str(p.get("kind")), p.get("line_zh")) for p in _dicts(plan.get("interaction_points"))], err)
 
     # H6 时长
     d = ((playbook or {}).get("stats") or {}).get("duration_sec")

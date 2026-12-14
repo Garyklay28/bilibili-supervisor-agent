@@ -7,6 +7,8 @@
 - 검색·읽기는 Claude 의 web_search / web_fetch (요청마다 횟수 한도, 요청은 최대 RESEARCH_MAX_STEPS 번). 읽은 페이지의 글을 코드가 모아 둔다.
 - 사실마다 원문 인용이 필요하고, 그 인용이 실제로 읽은 그 페이지에 있는지 코드가 확인한다. 없으면 버린다.
 - 사실에 쓴 숫자는 인용에도 있어야 한다.
+- 자료끼리 어긋나면 담당이 한쪽으로 판정한다(overruled_zh). 믿지 않기로 한 사실은 작성 담당에게 주지 않고, 창작자에게만 이유와 함께 보여 준다.
+  (2026-12-14 사용자: 시청자는 정해진 결론을 보러 온다. 확인할 수 없는 논쟁을 영상에서 늘어놓지 않는다.)
 - 못 찾아도 기획은 계속한다. 다만 게임 사실 없이 쓴다는 것을 경고로 남긴다.
 - **창작자가 방향을 정했으면(task.topic) 선제를 바꾸지 못한다**: 방향을 질문으로 나눠 질문마다 찾고, 충분히 찾지 않고 '없다' 고 하면 돌려보낸다.
   (2026-12-13 실측: 「第三章的杰森露西娅如何去健身」 를 한 번만 검색하고 '근거 없음' 이라며 발매 시간 안내로 바꿔 버렸다. 실제로는 공략이 여럿 있었다.)
@@ -27,6 +29,7 @@ MIN_QUOTE = 6  # 인용 최소 글자 수(문장부호 제외)
 MIN_FACTS = 3  # 정해진 방향으로 쓰려면 확인된 사실이 이만큼은 있어야 한다
 FOUND, PARTLY, MISSING = "查到了", "只查到一部分", "没查到"
 UNREAD = "没有读过这个页面"
+WAVERS = "只写事实本身，不写谁说的、有没有证实"
 USED_UP = "(打开网页的次数已用完)"
 FACTUAL, CREATIVE = "事实型", "创作型"
 RULES_FROM = "## 사실(`facts`) 규칙"  # 두 프롬프트가 같이 쓰는 부분(w5_researcher.md 의 여기부터)
@@ -43,6 +46,7 @@ SUBMIT = submit({
         "claim_zh": {"type": "string", "description": "简体中文，一条只写一个事实"},
         "url": {"type": "string", "description": "读过的页面地址，和 web_fetch 用的地址一致"},
         "quote": {"type": "string", "description": "页面原文，逐字复制，不翻译"},
+        "overruled_zh": {"type": "string", "description": "只有这条和别的资料打架、你判断不该采信它时才填：和哪条打架、为什么不信它。填了就不会写进视频"},
         "wiki_id": {"type": "string", "description": "直接用「wiki 里核对过的事实」时填它的 wiki_id（如 f003），这时不用填 url 和 quote"}},
         "required": ["claim_zh"]}},
 }, ["topic_zh", "angle_zh", "facts"])
@@ -56,7 +60,7 @@ SUBMIT_TOPIC = submit({
     "questions": {"type": "array", "description": "把方向拆成的 4–8 个问题，Q1 是方向本身问的事", "items": {"type": "object", "properties": {
         "id": {"type": "string", "description": "Q1、Q2…"}, "question_zh": {"type": "string"},
         "status": {"type": "string", "enum": [FOUND, PARTLY, MISSING]},
-        "answer_zh": {"type": "string", "description": "按查到的内容回答；资料说法不一致就写清楚怎么不一致"},
+        "answer_zh": {"type": "string", "description": "按查到的内容给一个确定的回答。资料打架就先判定信哪边，这里只写判定后的结论"},
         "missing_zh": {"type": "string", "description": "status 不是「查到了」时必填：还缺哪一点，一句话。只写缺什么，不写查到的结论，也不写哪个网站怎么说"}},
         "required": ["id", "question_zh", "status", "answer_zh"]}},
     "facts": dict(_P["facts"], items=dict(_F, properties=dict(
@@ -142,8 +146,12 @@ def game_names(game: Dict) -> List[str]:
     return [n for n in [game.get("zh"), game.get("en"), game.get("ko")] + list(game.get("aliases") or []) if n]
 
 
-def fact_problem(f: Dict, pages: Dict[str, Dict], known: Optional[Dict[str, Dict]] = None, names: Iterable[str] = ()) -> Optional[str]:
-    """known: 이번에 보여 준 wiki 사실 {wiki_id: 사실}. wiki_id 로 낸 사실은 그 안에 있어야 한다."""
+def overruled(f: Dict) -> str:
+    return str(f.get("overruled_zh") or "").strip()
+
+
+def fact_problem(f: Dict, pages: Dict[str, Dict], known: Optional[Dict[str, Dict]] = None, names: Iterable[str] = (), settle: bool = True) -> Optional[str]:
+    """settle: 엇갈린 자료를 판정해야 하는 작업인가(방향 자체가 논쟁이면 아니다). known: 이번에 보여 준 wiki 사실 {wiki_id: 사실}. wiki_id 로 낸 사실은 그 안에 있어야 한다."""
     if str(f.get("wiki_id") or "").strip():
         return None if str(f["wiki_id"]).strip() in (known or {}) else "wiki 里没有这条事实，或已过期：%s" % f["wiki_id"]
     claim, quote = str(f.get("claim_zh") or "").strip(), plain(f.get("quote"))
@@ -157,6 +165,8 @@ def fact_problem(f: Dict, pages: Dict[str, Dict], known: Optional[Dict[str, Dict
     extra = extra_numbers(claim, str(f.get("quote")), list(names) + [x for x in site_of(f.get("url")).split(".") if len(x) > 3])  # 17173 은 사이트 이름
     if extra:
         return "引用里没有这些数字：%s" % "、".join(extra)
+    if settle and not overruled(f) and plan_standards.hedge(claim):
+        return "%s：「%s」" % (WAVERS, plan_standards.hedge(claim))
     return None
 
 
@@ -178,8 +188,9 @@ def site_of(url: Any) -> str:
     return re.sub(r"^www\.", "", urlparse(str(url or "")).netloc.lower())
 
 
-def questions_of(inp: Dict, facts: List[Dict]) -> List[Dict]:
-    """질문 목록. 확인된 사실이 하나도 없는 질문은 모델이 뭐라고 했든 '没查到'. sites: 답을 받치는 서로 다른 사이트 수."""
+def questions_of(inp: Dict, facts: List[Dict], settle: bool = True) -> List[Dict]:
+    """질문 목록. 확인된 사실이 하나도 없는 질문은 모델이 뭐라고 했든 '没查到'. sites: 답을 받치는 서로 다른 사이트 수.
+    unsettled: 답이 아직 하나로 정해지지 않았다."""
     out = []
     for i, q in enumerate(_rows(inp, "questions")[:8]):
         qid = str(q.get("id") or "Q%d" % (i + 1)).strip()
@@ -187,7 +198,8 @@ def questions_of(inp: Dict, facts: List[Dict]) -> List[Dict]:
         status = q.get("status") if q.get("status") in (FOUND, PARTLY) else MISSING
         out.append({"id": qid, "question_zh": str(q.get("question_zh") or "").strip(), "status": status if mine else MISSING,
                     "answer_zh": str(q.get("answer_zh") or "").strip(), "missing_zh": str(q.get("missing_zh") or "").strip(), "facts": [f["id"] for f in mine],
-                    "sites": len({site_of(f.get("url")) for f in mine})})
+                    "sites": len({site_of(f.get("url")) for f in mine}),
+                    "unsettled": bool(settle and mine and plan_standards.hedge(q.get("answer_zh")))})
     return out
 
 
@@ -204,14 +216,22 @@ def not_enough_search(searches: List[str], pages: Dict[str, Dict]) -> List[str]:
     return out
 
 
-def topic_gaps(inp: Dict, kept: List[Dict], bad: List, searches: List[str], pages: Dict[str, Dict], failed: Iterable[str] = ()) -> List[str]:
-    """정해진 방향을 다 조사했는지 코드가 본다. 모자란 것의 목록(없으면 빈 목록)."""
+def topic_gaps(inp: Dict, kept: List[Dict], bad: List, searches: List[str], pages: Dict[str, Dict], failed: Iterable[str] = (), settle: bool = True) -> List[str]:
+    """정해진 방향을 다 조사했는지 코드가 본다. 모자란 것의 목록(없으면 빈 목록). kept: 받아 둔 사실 중 믿기로 한 것."""
+    qs = questions_of(inp, [dict(f, id="x") for f in kept], settle)
+    judge = []  # 이미 읽은 것으로 판정할 수 있는 것. 페이지를 더 열 수 없어도 시킨다
+    if any(q["unsettled"] for q in qs):
+        judge.append("这些问题还没有定论，视频里只能给观众一个结论。对着原文判定信哪边（亲手试过并写清步骤的 > 多个网站一致的 > 更新得晚的 > 转述的），"
+                     "必要时再搜一次；不信的那条原样再交，并在 overruled_zh 写理由；判不了就两边都填 overruled_zh：" +
+                     "；".join("%s %s" % (q["id"], q["question_zh"]) for q in qs if q["unsettled"]))
+    wavers = [(f, p) for f, p in bad if p.startswith(WAVERS)]
+    if wavers:
+        judge.append("这些事实%s。可信就直接写成事实，不可信就填 overruled_zh：%s" % (WAVERS, "；".join(str(f.get("claim_zh")) for f, _ in wavers)))
     if USED_UP in failed:  # 더 열 수 없으니 시켜도 새로 나올 것이 없다
-        return []
-    qs = questions_of(inp, [dict(f, id="x") for f in kept])
+        return judge
     missing = [q for q in qs if q["status"] == MISSING]
     factual = inp.get("kind") != CREATIVE
-    out = []
+    out = list(judge)
     unread: Dict[str, List[str]] = {}
     for f, p in bad:
         if p.startswith(UNREAD):
@@ -236,7 +256,7 @@ def topic_gaps(inp: Dict, kept: List[Dict], bad: List, searches: List[str], page
     if out and failed:
         out.append("这些网址打不开，别再试：" + "、".join(sorted(set(u for u in failed if u))))
     if out:  # 이것만으로는 돌려보내지 않는다(버리면 된다). 어차피 다시 낼 때 같이 고치게 한다
-        rest = ["%s（%s）" % (f.get("claim_zh"), p) for f, p in bad if not p.startswith(UNREAD)]
+        rest = ["%s（%s）" % (f.get("claim_zh"), p) for f, p in bad if not p.startswith((UNREAD, WAVERS))]
         if rest:
             out.append("这些事实对不上原文，改正或放弃：" + "；".join(rest))
     return out
@@ -254,6 +274,7 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
     """
     from ..loop import run_tool_loop, usage_with_cost  # 순환 import 방지
     direction, names = ws.task.topic, game_names(game)
+    settle = not plan_standards.DEBATE.search(direction or "")
     pages: Dict[str, Dict] = {}
     searches: List[str] = []
     failed: List[str] = []
@@ -276,15 +297,19 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
     def check(inp: Dict) -> Optional[str]:
         bad = []
         for f in _facts(inp):
-            p = fact_problem(f, pages, known, names)
+            p = fact_problem(f, pages, known, names, settle)
             if p:
                 bad.append((f, p))
                 wrong[str(f.get("claim_zh") or "").strip()] = p
             elif direction:
                 claim = str(f.get("claim_zh") or "").strip()
                 wrong.pop(claim, None)
-                if not any(str(k.get("claim_zh") or "").strip() == claim and k.get("url") == f.get("url") for k in kept):
-                    kept.append(f)
+                same = [k for k in kept if url_key(k.get("url")) == url_key(f.get("url")) and (
+                    str(k.get("claim_zh") or "").strip() == claim or (overruled(f) and plain(k.get("quote")) == plain(f.get("quote"))))]
+                for k in same:  # 받아 둔 사실을 나중에 믿지 않기로 했다
+                    k.update({"overruled_zh": overruled(f)} if overruled(f) else {})
+                if not same:
+                    kept.append(dict(f))
         if not direction:
             return reject_once(bad)
         last.clear()
@@ -294,12 +319,12 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
         spent = (usage_with_cost(ws).get("by_agent", {}).get("researcher") or {}).get("estimated_cost_usd") or 0
         if len(sent_back) >= config.TOPIC_RETRIES or spent >= config.TOPIC_BUDGET_USD:
             return None
-        gaps = topic_gaps(inp, kept, bad, searches, pages, failed)
+        gaps = topic_gaps(inp, [f for f in kept if not overruled(f)], bad, searches, pages, failed, settle)
         stuck = sent_back and len(kept) == sent_back[-1] and not not_enough_search(searches, pages)  # 더 시켜도 새로 나온 것이 없다
         if not gaps or stuck:
             return None
         sent_back.append(len(kept))
-        return "已经收下 %d 条事实，不用再交。还差这些：\n%s\n补完后再提交一次：facts 只放新的或改正过的，questions 交完整的（编号不变）。" % (
+        return "已经收下 %d 条事实，不用再交。还差这些：\n%s\n补完后再提交一次：facts 只放新的、改正过的和要推翻的（原样再交，填 overruled_zh），questions 交完整的（编号不变）。" % (
             len(kept), "\n".join("%d. %s" % (i, g) for i, g in enumerate(gaps, 1)))
 
     msg = dict({"今天": ws.today}, **brief, **({"人工意见(最新的在最后，要照着改)" if direction else "人工意见(选题要照着改)": comments} if comments else {}))
@@ -325,10 +350,16 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
         ws.warnings.append("没有查到游戏资料，策划案里的游戏机制只能写成个人看法")
         return old
     facts = list(old["facts"]) if old else []
+    out_of_use = [f for f in (kept if direction else _facts(result)) if overruled(f) and not fact_problem(f, pages, known, names, settle)]
+    gone = {(url_key(f.get("url")), plain(f.get("quote"))) for f in out_of_use}
+    facts = [f for f in facts if (url_key(f["url"]), plain(f["quote"])) not in gone]  # 앞에서 받은 사실도 뒤집을 수 있다
     seen = {(f["claim_zh"], url_key(f["url"])) for f in facts}
+    number = max([int(f["id"][1:]) for f in (old or {}).get("facts", [])] or [0])  # 뺀 번호를 다시 쓰지 않는다(초안이 번호로 가리킨다)
     dropped = []
     for f in kept if direction else _facts(result):
-        why = fact_problem(f, pages, known, names)
+        if overruled(f):
+            continue
+        why = fact_problem(f, pages, known, names, settle)
         if why:
             dropped.append({"claim_zh": f.get("claim_zh"), "reason": why})
             continue
@@ -343,15 +374,18 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
         new.update({k: str(f[k]).strip() for k in ("question_id", "corrects_zh") if direction and str(f.get(k) or "").strip()})
         if (new["claim_zh"], url_key(new["url"])) not in seen:
             seen.add((new["claim_zh"], url_key(new["url"])))
-            facts.append(dict(id="G%d" % (len(facts) + 1), **new))
+            number += 1
+            facts.append(dict(id="G%d" % number, **new))
     if direction:
         dropped = [{"claim_zh": c, "reason": why} for c, why in wrong.items()]
     read = list({id(p): {"title": p["title"], "url": p["url"]} for p in pages.values()}.values())
     out = {"game_id": game["game_id"], "topic_zh": str(result.get("topic_zh") or ""), "angle_zh": str(result.get("angle_zh") or ""),
-           "facts": facts, "dropped": dropped, "pages_read": len(read), "searches": (old or {}).get("searches", []) + searches,
+           "facts": facts, "overruled": (old or {}).get("overruled", []) + [
+               {"claim_zh": str(f.get("claim_zh") or "").strip(), "url": str(f.get("url") or ""), "quote": str(f.get("quote") or "").strip(), "why_zh": overruled(f)} for f in out_of_use],
+           "dropped": dropped, "pages_read": len(read), "searches": (old or {}).get("searches", []) + searches,
            "pages": (old or {}).get("pages", []) + [p for p in read if p not in (old or {}).get("pages", [])]}
     if direction:
-        qs = questions_of(result, facts)
+        qs = questions_of(result, facts, settle)
         kind = CREATIVE if result.get("kind") == CREATIVE else FACTUAL
         out.update(direction=direction, kind=kind, questions=qs,
                    enough=kind == CREATIVE or bool(qs and qs[0]["status"] != MISSING and len(facts) >= MIN_FACTS),
@@ -359,7 +393,7 @@ def research(ws: Workspace, llm, brief: Dict, game: Dict, comments: List[str]) -
                    alternatives_zh=[str(x) for x in result.get("alternatives_zh") or [] if str(x).strip()][:3] if isinstance(result.get("alternatives_zh"), list) else [])
     ws.cache["game_research"] = out
     reused = sum(1 for f in facts if f.get("wiki_id"))
-    ws.log("researcher", "facts", "kept=%d (wiki %d) dropped=%d pages=%d searches=%d" % (len(facts), reused, len(dropped), len(read), len(searches)), ok=bool(facts))
+    ws.log("researcher", "facts", "kept=%d (wiki %d) overruled=%d dropped=%d pages=%d searches=%d" % (len(facts), reused, len(out["overruled"]), len(dropped), len(read), len(searches)), ok=bool(facts))
     if config.WIKI and config.WIKI_WRITE:
         w = wiki.ingest_facts(game, facts, ws.run_id)
         out["wiki"] = dict(w, reused=reused)

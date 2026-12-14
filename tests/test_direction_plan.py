@@ -171,6 +171,13 @@ def test_site_review_carries_the_research(site):  # noqa: F811
     assert r["direction"] == "" and r["questions"] == [] and r["pages"] and r["enough"]
 
 
+def test_overruled_facts_reach_the_creator_and_reviewer_but_not_the_writer(plan):
+    no = [{"claim_zh": "存多少拿多少", "url": U, "quote": "q", "why_zh": "只是转述"}]
+    _, ws, llm = plan([GOOD], [(scores(), ON)], found(overruled=no))
+    assert sw.research_for_site(ws)["overruled"] == [{"claim_zh": "存多少拿多少", "url": U, "why_zh": "只是转述"}]
+    assert "存多少拿多少" not in json.dumps(w5.h_get_plan_context(ws, "genshin_impact"), ensure_ascii=False)
+
+
 def test_every_agent_is_told_the_date():
     ws = ws_ready()
     assert ws.today in worker_context(ws)

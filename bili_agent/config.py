@@ -38,7 +38,8 @@ CACHE_WRITE_X = 1.25  # 5분 캐시 쓰기 = 입력 단가의 1.25배
 CACHE_READ_X = {"claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}  # 캐시 읽기 배수. 표에 없는 모델은 0.1
 # 에이전트별 생각의 깊이(output_config.effort). 여기 없으면 모델 기본값(Sonnet 5.5 는 high).
 # 2026-12-03: 비용의 절반이 작성 담당의 출력이라 낮췄다. 품질 변화는 실제 실행으로 확인해야 한다.
-EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium", "editorial": "low"}
+EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium", "editorial": "low",
+          "material_scout": "low", "material_picker": "medium", "film_director": "medium"}
 # 덮어쓰기: BILI_EFFORT="plan_writer=high,analyst=low"
 EFFORT.update(dict(kv.strip().split("=", 1) for kv in os.getenv("BILI_EFFORT", "").split(",") if "=" in kv))
 
@@ -116,8 +117,48 @@ PENDING_DIR = ROOT_DIR / "outputs" / "pending"
 SITE_SUPABASE_URL = os.getenv("BILI_SITE_SUPABASE_URL", "").strip().rstrip("/")
 SITE_SUPABASE_SECRET_KEY = os.getenv("BILI_SITE_SUPABASE_SECRET_KEY", "").strip()
 SITE_DIR = ROOT_DIR / "outputs" / "site"  # 작업별 결과 사본
+SITE_FILM_DIR = ROOT_DIR / "outputs" / "site_film"  # 작업별 자동 영상: 그림과 연출은 남겨 두고, 목소리만 바꿀 때 다시 쓴다(무료)
+SITE_FILM_MB = float(os.getenv("BILI_SITE_FILM_MB", "46"))  # 사이트에 올리는 파일 크기. Supabase 무료 플랜은 파일 하나 50MB 까지
 
 # ── Supabase (선택) ──────────────────────────────────────
 # 두 값이 모두 있으면 별칭 사전을 Supabase에서 읽고, 없으면 data/alias_dictionary.json 사용
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
+
+# ── 9 素材 (自动成片 1단계: 镜头 마다 웹에서 그림 찾기) ───────
+WEB_INTERVAL_S = float(os.getenv("BILI_WEB_INTERVAL_S", "2"))          # 같은 사이트에 요청하는 간격(초)
+MATERIAL_SEARCHES = int(os.getenv("BILI_MATERIAL_SEARCHES", "8"))      # web_search 횟수 (한 번에 약 1만 토큰)
+MATERIAL_BUDGET_USD = float(os.getenv("BILI_MATERIAL_BUDGET_USD", "0.4"))  # 찾기에 이만큼 썼으면 빠진 것이 있어도 더 시키지 않는다
+MATERIAL_PAGES = int(os.getenv("BILI_MATERIAL_PAGES", "14"))           # 검색해서 더 여는 페이지 수
+MATERIAL_DOWNLOADS = int(os.getenv("BILI_MATERIAL_DOWNLOADS", "110"))  # 글로 추려서 내려받는 그림 수
+MATERIAL_LOOK = int(os.getenv("BILI_MATERIAL_LOOK", "80"))             # 담당이 눈으로 보는 그림 수(요청 하나에 최대 100장)
+MATERIAL_LOOK_W = int(os.getenv("BILI_MATERIAL_LOOK_W", "768"))        # 보여 줄 때의 너비. 메뉴 글자를 읽을 수 있는 최소
+MATERIAL_DIR = ROOT_DIR / "outputs" / "material"
+# 게임마다 정해진 wiki (문서 주소의 앞부분, 문서 이름의 언어). 2026-12-14 에 프로그램으로 열리는 것을 확인한 곳만. 없는 게임은 담당이 검색한다
+GAME_WIKI = {
+    "gta6": ("https://gta.wiki/w/", "en"),
+    "genshin_impact": ("https://wiki.biligame.com/ys/", "zh"),
+    "honkai_star_rail": ("https://wiki.biligame.com/sr/", "zh"),
+    "zenless_zone_zero": ("https://wiki.biligame.com/zzz/", "zh"),
+    "wuthering_waves": ("https://wutheringwaves.wiki.gg/wiki/", "en"),
+    "arknights": ("https://prts.wiki/w/", "zh"),
+    "arknights_endfield": ("https://endfield.wiki.gg/wiki/", "en"),
+    "minecraft": ("https://minecraft.wiki/w/", "en"),
+    "league_of_legends": ("https://wiki.leagueoflegends.com/en-us/", "en"),
+    "valorant": ("https://wiki.playvalorant.com/en-us/", "en"),
+}
+
+# ── 10 剪辑 (自动成片 2단계: 分镜 + 그림 → 움직이는 화면) ────
+FILM_ASSETS = Path(os.getenv("BILI_FILM_ASSETS", "").strip() or ROOT_DIR / "outputs" / "film_assets")  # 목소리 기준 음성·효과음·음악(저장소에 올리지 않는다)
+FILM_VOICE_DIR = ROOT_DIR / "outputs" / "film_voice"   # 읽은 말은 다시 쓴다(같은 목소리·같은 말이면 다시 만들지 않는다)
+FILM_DIR = ROOT_DIR / "outputs" / "film"
+FILM_VOICE = os.getenv("BILI_FILM_VOICE", "m-young")   # 年轻解说 (2026-12-14 사용자가 고름)
+FILM_TTS_PYTHON = Path(os.getenv("BILI_FILM_TTS_PYTHON", "").strip() or Path.home() / ".venvs" / "voxcpm" / "bin" / "python")
+FILM_LOOK_W = 1024                                     # 연출 담당에게 보여 주는 그림의 너비. 중요한 곳을 픽셀로 짚게 하려면 글자가 읽혀야 한다
+FILM_RENDERER = "hyperframes@0.10.41"
+
+
+def film_env() -> dict:
+    """배음·렌더 프로그램에 주는 환경. 키는 넘기지 않고, 사용 통계 전송과 모델 내려받기를 끈다."""
+    keep = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "SHELL", "USER")}
+    return dict(keep, HF_HUB_OFFLINE="1", HYPERFRAMES_TELEMETRY="0", DO_NOT_TRACK="1", LANG=keep.get("LANG") or "en_US.UTF-8")
