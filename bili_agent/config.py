@@ -116,6 +116,7 @@ PENDING_DIR = ROOT_DIR / "outputs" / "pending"
 # 사이트 전용 Supabase. 아래 팀 공용 DB 와는 별개라 이름을 따로 쓴다. SECRET_KEY 는 이 컴퓨터의 .env 에만 둔다.
 SITE_SUPABASE_URL = os.getenv("BILI_SITE_SUPABASE_URL", "").strip().rstrip("/")
 SITE_SUPABASE_SECRET_KEY = os.getenv("BILI_SITE_SUPABASE_SECRET_KEY", "").strip()
+SITE_URL = os.getenv("BILI_SITE_URL", "https://cutscene-bilibili.vercel.app").strip().rstrip("/")  # 새 트렌드를 올린 뒤 페이지를 열어 바로 바뀌게 한다
 SITE_DIR = ROOT_DIR / "outputs" / "site"  # 작업별 결과 사본
 SITE_FILM_DIR = ROOT_DIR / "outputs" / "site_film"  # 작업별 자동 영상: 그림과 연출은 남겨 두고, 목소리만 바꿀 때 다시 쓴다(무료)
 SITE_FILM_MB = float(os.getenv("BILI_SITE_FILM_MB", "46"))  # 사이트에 올리는 파일 크기. Supabase 무료 플랜은 파일 하나 50MB 까지

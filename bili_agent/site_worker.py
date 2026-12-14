@@ -9,6 +9,7 @@
 - 에이전트 파이프라인은 그대로 쓴다. 사람 승인 창구만 n8n 대신 웹사이트(SiteReview)로 바꿔 끼운다.
 - 사람을 기다리는 동안 이 프로그램은 다른 작업을 한다. 이어 할 지점은 outputs/pending/<run_id>.json 과 plan_graph.sqlite.
 - 자동 영상(自动成片)은 한 편에 15~20분 걸려 따로 도는 줄(site_film.py)에서 기획안과 동시에 만든다.
+- 쉬는 동안 Aside 크롤러의 새 파일을 보고 사이트의 今日趋势 를 바꾼다(site_trends.py, 무료).
 - 크레딧 차감·환불·하루 비용 상한은 DB 함수(사이트 저장소 supabase/002_jobs.sql)가 맡는다. 여기서는 성공/실패만 알린다.
 - 창작자가 쓴 글(방향·의견)은 이 작업에만 쓰고 장기 기억(wiki)에는 쌓지 않는다.
 """
@@ -272,9 +273,10 @@ def main(argv: List[str]) -> int:
     configure()
     db = SiteDB(config.SITE_SUPABASE_URL, config.SITE_SUPABASE_SECRET_KEY)
     AliasStore.load()  # 설정이 잘못됐으면 작업을 받기 전에 멈춘다
-    from . import site_film
+    from . import site_film, site_trends
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # 종료 신호도 Ctrl+C 와 같이: 환불하고 나간다
     films = None if args.once else site_film.start(db)
+    trends = site_trends.Trends()
     print("B站 웹사이트 작업을 기다립니다 (끝내기 Ctrl+C)", flush=True)
     try:
         while True:
@@ -292,6 +294,7 @@ def main(argv: List[str]) -> int:
             if args.once:
                 return 0 if job else site_film.one(db)
             if not job:
+                trends.tick(db)  # 쉬는 동안 10분에 한 번, 크롤러의 새 파일이 있으면 今日趋势 를 바꾼다 (무료, 1초 안팎)
                 time.sleep(POLL_S)
     except KeyboardInterrupt:
         print("\n끄는 중입니다. 만들던 영상은 멈추고 크레딧을 돌려줍니다", flush=True)

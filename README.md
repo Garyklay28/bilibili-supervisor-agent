@@ -110,26 +110,27 @@ python main.py site-worker --once          # 지금 있는 작업 하나만
 - 크레딧 차감·환불, 하루 비용 상한($5)은 사이트 DB 함수(`bilibili/web/supabase/002_jobs.sql`)가 맡는다.
 - 창작자가 방향을 적으면 그 방향으로만 조사하고 쓴다. 자료가 모자라면 다른 주제로 바꾸지 않고 멈춘 뒤 전액 환불하고, 검색어·읽은 페이지·가까운 방향을 화면에 보여 준다(`003_research.sql` 필요).
 - 자료가 엇갈리면 조사 담당이 한쪽으로 판정하고 대사에는 결론만 쓴다(H17). 믿지 않은 쪽과 이유는 사이트의 자료 칸에만 나온다.
+- 작업이 없을 때 10분에 한 번 Aside 크롤러 폴더를 보고, 새 파일이 있으면 점수를 계산해 사이트의 「今日趋势」·홈·게임 고르기 순위를 바꾼다(LLM 없음, 무료. `005_trends.sql` 필요). 크롤러는 아침 9시쯤 돌고, 이 컴퓨터가 꺼져 있던 날은 사이트가 마지막 날짜의 데이터를 그대로 보여 준다.
 - 사이트 작업은 영상 해부를 하지 않고, 장기 기억을 읽기만 한다(모르는 사람의 의견이 모두의 규칙이 되지 않게).
 
 ### 자동 영상 (自动成片)
 
-分镜 까지 끝난 기획안으로 완성본 MP4 를 만든다. 녹화 없이 웹에서 찾은 그림에 카메라 움직임·카드·자막·AI 배음을 얹는다. 사이트에서 누르면 `site-worker` 가 기획안 작업과 **동시에** 한 편씩 만든다.
+分镜 까지 끝난 기획안으로 완성본 MP4 를 만든다. 녹화 없이 웹에서 찾은 그림에 카메라 움직임·카드·자막·AI 음성을 얹는다. 사이트에서 누르면 `site-worker` 가 기획안 작업과 **동시에** 한 편씩 만든다.
 
 ```
-그림 찾기(9 素材, Claude) → 배음(이 컴퓨터) → 연출(10 剪辑, Claude 1회) → 렌더(이 컴퓨터) → 사이트 비공개 저장소
+그림 찾기(9 素材, Claude) → AI 음성(이 컴퓨터) → 연출(10 剪辑, Claude 1회) → 렌더(이 컴퓨터) → 사이트 비공개 저장소
 ```
 
 ```bash
 python main.py material outputs/report_x.json               # 镜头 마다 그림 찾기 (약 $0.3~0.4, --scan-only 는 무료)
-python main.py film outputs/report_x.json outputs/material/<폴더>   # 배음 → 연출(약 $0.1) → film.mp4
+python main.py film outputs/report_x.json outputs/material/<폴더>   # AI 음성 → 연출(약 $0.1) → film.mp4
 python main.py film … --submission outputs/film/<폴더>/submission.json   # 받아 둔 연출로 다시 만들기 (무료)
 ```
 
 - 담당이 정하는 것은 "어느 말에 어느 그림·카드를 놓을지"뿐이다. 카메라·전환·자막·효과음·시각은 코드가 만들고, 分镜 에 없는 숫자가 카드에 나오면 돌려보낸다.
 - 사이트 작업은 그림과 연출을 `outputs/site_film/<기획안>/` 에 남긴다. 목소리만 바꿀 때는 Claude 를 부르지 않는다.
 - 사이트 DB 에 `bilibili/web/supabase/004_films.sql` 이 필요하다. 파일은 46MB 로 줄여 올리고(무료 플랜은 파일 하나 50MB) 7일 뒤 작업자가 지운다(`app_settings.film_keep_days`). 원본은 이 컴퓨터에 남는다.
-- 준비물: ffmpeg, Node(`npx hyperframes@0.10.41`), 배음 환경 `~/.venvs/voxcpm`(VoxCPM2, Apple Silicon), `outputs/film_assets/`(목소리 기준 음성·효과음·음악, 저장소에 올리지 않음). 없으면 작업자가 영상 작업만 받지 않는다.
+- 준비물: ffmpeg, Node(`npx hyperframes@0.10.41`), 음성 환경 `~/.venvs/voxcpm`(VoxCPM2, Apple Silicon), `outputs/film_assets/`(목소리 기준 음성·효과음·음악, 저장소에 올리지 않음). 없으면 작업자가 영상 작업만 받지 않는다.
 - 합성 음성이므로 화면에 늘 「AI 配音」, 그림마다 출처, 끝에 음악 출처를 적는다.
 
 ### 장기 기억 (LLM Wiki)
