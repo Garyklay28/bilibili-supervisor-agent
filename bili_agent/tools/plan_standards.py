@@ -42,6 +42,15 @@ DEBATE = re.compile("争议|争论|传闻|传言|爆料|谣言|流言|辟谣|真
 _REC = r"(?<![登记纪收目附摘抄])录(?!入)"  # 登录·记录·纪录·收录 은 녹화가 아니다
 RECORDED = re.compile(r"自录|录给你|我[^，。；、：:\n]{0,4}(?:实测|亲测)|(?:实机|游戏)录屏|(?:我|主播|UP ?主)[^，。；、：:\n]{0,6}?%s" % _REC, re.I)           # 시청자에게 하는 말
 RECORDING = re.compile(r"%s|录屏|录制|OBS|(?:自己|亲自)[^，。；、：:\n]{0,6}?%s" % (RECORDED.pattern, _REC), re.I)  # 화면·소재를 구하는 방법
+# "不使用他人录屏" 처럼 쓰지 않겠다는 약속은 녹화가 아니다 (2026-12-14 사이트: 이 말 때문에 세 번 다시 써도 통과하지 못했다)
+_NOT_USED = re.compile(r"(?:不|勿|禁止|避免|杜绝|没有?)(?:会|得|能|可|再|直接|擅自)*(?:使用|采用|引用|搬运|盗用|挪用|截取|剪辑|转载|照搬|出现|需要?|用|含)[^，。；！？\n]*$|(?:不|勿|无|没有?|禁止|避免)(?:会|再|直接|擅自)*$")
+
+
+def recorded(pattern: "re.Pattern", text: str) -> Optional["re.Match"]:
+    """녹화를 전제로 한 말. 같은 절 안에서 '쓰지 않는다' 고 한 것은 넘어간다."""
+    return next((m for m in pattern.finditer(text) if not _NOT_USED.search(text[:m.start()])), None)
+
+
 SECTION_TIMING = re.compile(r"之间有空档或重叠|^最后一段结束于|的起止时间无效")
 SHOT_RULES_ZH = {"H5": "没有占位话", "H7": "画面、屏幕文字、素材里不模拟弹幕（弹幕是 B站自带的功能；口播里请观众发弹幕可以）",
                  "H17": "台词和屏幕文字只讲确定的结论，不说「有来源说…」「说法不一」「尚未证实」",
@@ -182,7 +191,7 @@ def check_shots(plan: Dict, settled: bool = True) -> Dict:
             if not CHARS_PER_S[0] <= rate <= CHARS_PER_S[1]:
                 note("H4", "shots", loc, "台词 %d 字 / %.1f 秒 = 每秒 %.1f 字" % (spoken_len(line), b - a, rate),
                     "台词写 %d–%d 字，或改镜头时长" % (round(CHARS_PER_S[0] * (b - a)), int(CHARS_PER_S[1] * (b - a))))
-        rec = RECORDING.search("%s\n%s\n%s" % (s.get("source") or "", s.get("visual_zh") or "", s.get("framing_zh") or "")) or RECORDED.search("%s\n%s" % (line, screen))
+        rec = recorded(RECORDING, "%s\n%s\n%s" % (s.get("source") or "", s.get("visual_zh") or "", s.get("framing_zh") or "")) or recorded(RECORDED, "%s\n%s" % (line, screen))
         if rec:
             err("H18", "shots", loc, "没有人会去录这个画面，这里却写着「%s」" % rec.group(0), "来源写「游戏画面」，visual_zh 直接写画面里看得到什么（一张截图就能看懂）")
         if s.get("source") == "他人视频" and not str(s.get("license_zh") or "").strip():
@@ -197,7 +206,7 @@ def check_shots(plan: Dict, settled: bool = True) -> Dict:
     for a in _dicts(plan.get("assets_needed")):
         if a.get("source") == "他人视频" and not str(a.get("license_zh") or "").strip():
             err("H12", "assets_needed", str(a.get("asset_zh")), "用了别人的视频却没写授权")
-        rec = RECORDING.search(" ".join(str(a.get(k) or "") for k in ("source", "asset_zh", "how_to_get_zh")))
+        rec = recorded(RECORDING, "\n".join(str(a.get(k) or "") for k in ("source", "asset_zh", "how_to_get_zh")))
         if rec:
             err("H18", "assets_needed", str(a.get("asset_zh")), "素材要靠录制才有：「%s」" % rec.group(0), "改成从官网、wiki、攻略页能找到的图，或改用图示；配音由 AI 完成")
     if not _dicts(plan.get("assets_needed")):
@@ -249,8 +258,8 @@ def check(plan: Dict, evidence: Dict[str, Dict], playbook: Optional[Dict] = None
                [("interaction_points", str(p.get("kind")), p.get("line_zh")) for p in _dicts(plan.get("interaction_points"))])
     if settled:
         _settled(spoken, err)
-    said = [(f, loc, RECORDED.search(str(t or ""))) for f, loc, t in spoken] + [
-        ("copyright_checklist", "版权清单", RECORDING.search(t)) for t in texts(plan.get("copyright_checklist"))]
+    said = [(f, loc, recorded(RECORDED, str(t or ""))) for f, loc, t in spoken] + [
+        ("copyright_checklist", "版权清单", recorded(RECORDING, t)) for t in texts(plan.get("copyright_checklist"))]
     for field, loc, rec in said:
         if rec:
             err("H18", field, loc, "没有人为这条视频录游戏，这里却写着「%s」" % rec.group(0), "删掉录制的说法，直接讲内容；画面来自网上找到的图，注明出处")

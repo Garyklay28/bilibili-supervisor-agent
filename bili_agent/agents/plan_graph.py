@@ -43,6 +43,7 @@ class State(TypedDict, total=False):
     draft: Optional[Dict]
     validation: Optional[Dict]
     best: Optional[Dict]    # {draft, validation, attempt, rank}
+    kept: Optional[Dict]    # 사람이 보고 돌려보낸 원고. 새 원고를 못 쓰면 이것을 그대로 다시 보여 준다
     history: List[Dict]
     comments: List[str]
     stop_reason: Optional[str]
@@ -142,7 +143,12 @@ class PlanLoop:
 
     def decide(self, st: State) -> Dict:
         if st.get("outcome") == "write_failed":  # 새 원고가 없다 → 지금까지 가장 좋은 것으로 끝낸다
-            return {"outcome": "handoff" if st.get("best") else "failed"}
+            if st.get("best"):
+                return {"outcome": "handoff"}
+            if not st.get("kept"):
+                return {"outcome": "failed"}
+            # 2026-12-14 사이트: 의견이 "挺好的" 라 고칠 것이 없었는데 실패로 처리해 원고까지 버리고 환불했다
+            return {"outcome": "handoff", "best": dict(st["kept"], kept=True), "stop_reason": "%s，保留上一稿" % st.get("stop_reason")}
         v = st["validation"]
         cost = usage_with_cost(self.ws).get("estimated_cost_usd")
         row = {"attempt": st["attempt"], "human_round": st["human_round"], "passed": v["passed"], "rule_errors": len(v["rule_check"]["errors"]),
@@ -188,7 +194,8 @@ class PlanLoop:
             return {"outcome": ans.get("action") or "stop", "comments": st["comments"] + note}
         best = st["best"]  # 사람이 본 원고에서 이어 고친다. 가장 좋은 원고는 의견을 반영한 것 중에서 다시 고른다
         return {"outcome": "rewrite", "human_round": st["human_round"] + 1, "phase_attempt": 0, "comments": st["comments"] + [ans["comment"]],
-                "draft": best["draft"], "validation": best["validation"], "best": None, "stop_reason": None}
+                "draft": best["draft"], "validation": best["validation"], "best": None, "kept": {k: best[k] for k in ("draft", "validation", "attempt", "rank")},
+                "stop_reason": None}
 
     def storyboard(self, st: State) -> Dict:
         """批准 된 내용에 分镜 을 붙인다. 못 쓰면 승인은 그대로 두고, 사람 승인이 켜져 있으면 이어하기로 다시 시도할 수 있게 멈춘다."""
@@ -216,7 +223,7 @@ class PlanLoop:
     def _publish(self, st: State) -> None:
         b = st["best"]
         self._show(b["draft"], b["attempt"])
-        v = dict(b["validation"], rounds=st["history"], stop_reason=st.get("stop_reason"))
+        v = dict(b["validation"], rounds=st["history"], stop_reason=st.get("stop_reason"), kept_previous=bool(b.get("kept")))
         self.ws.cache["plan_validation"] = v
         self.ws.findings["planner"] = {"summary_ko": b["draft"].get("summary_ko", ""), "plan_id": v["plan_id"],
                                        "status": "validated" if v["passed"] else "needs_review"}
@@ -265,7 +272,7 @@ class PlanLoop:
             self.discard()
         self.thread = self.ws.cache["plan_thread"] = uuid.uuid4().hex
         return self._invoke({"instruction": instruction, "context": context, "human_round": 0, "attempt": 0, "phase_attempt": 0,
-                             "draft": None, "validation": None, "best": None, "history": [], "comments": [], "stop_reason": None, "outcome": None})
+                             "draft": None, "validation": None, "best": None, "kept": None, "history": [], "comments": [], "stop_reason": None, "outcome": None})
 
     def where(self) -> Optional[str]:
         """지금 멈춰 있는 노드 이름. 끝났거나 기록이 없으면 None."""

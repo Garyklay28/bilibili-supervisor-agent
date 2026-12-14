@@ -91,13 +91,24 @@ def test_human_choice_decides_the_game(go):
         label = next(x for x in c if "原神" not in x and x != hr.NO_TOPIC)
         want.append(label)
         return label
-    d, n8n, _, sup = go(PRE + [ASK, PLAN, DONE, ASK, DONE], [(choose, ""), (first, "")], game=None)
+    d, n8n, _, sup = go(PRE + [ASK, PLAN, DONE, ASK, DONE], [(choose, ""), (pick(hr.GIVE_UP), "")], game=None)
     # 가짜 작성 에이전트는 계속 원신을 쓰므로, 사람이 다른 게임을 고르면 규칙 검사에서 막혀야 한다
     chosen = d["human_reviews"][0]["game_id"]
     assert chosen != "genshin_impact" and not d["plan_validation"]["passed"]
     assert any(e["field"] == "game_id" for e in d["plan_validation"]["rule_check"]["errors"])
-    assert hr.APPROVE not in n8n.sent[1]["choices"]                          # 검사 미통과면 批准 선택지가 없다
+    assert "机器检查：未通过" in n8n.sent[1]["html"] and "game_id" in n8n.sent[1]["html"]  # 이유를 보여 준다
+    assert hr.APPROVE in n8n.sent[1]["choices"]                              # 그래도 정하는 것은 사람이다
     assert d["plan"]["status"] == "needs_review"
+
+
+def test_a_person_can_overrule_the_machine(go):
+    def choose(c):
+        return next(x for x in c if "原神" not in x and x != hr.NO_TOPIC)     # 위와 같이 규칙 검사에 걸리는 기획안
+    d, _, _, _ = go(PRE + [ASK, PLAN, DONE, ASK, DONE], [(choose, ""), (pick(hr.APPROVE), "我看过了，可以")], game=None)
+    v = d["plan_validation"]
+    assert d["plan"]["status"] == "validated" and d["plan"]["shots"]          # 分镜 까지 간다
+    assert v["human_override"] and not v["passed"] and v["rule_check"]["errors"]  # 검사 결과는 고치지 않고, 사람이 통과시켰다고 남긴다
+    assert any("由人工审核通过" in w for w in d["warnings"]) and not any("未通过校验" in w for w in d["warnings"])
 
 
 def test_game_already_chosen_skips_topic_confirmation(go):

@@ -591,6 +591,13 @@ def test_plan_never_claims_own_recording(fn):
     assert "H18" in codes(bad(fn), pb=PB)
 
 
+@pytest.mark.parametrize("text", ["操作讲解用图示和文字标注完成，图示为自制示意，不使用他人录屏", "不搬运他人录屏或直播画面", "禁止录屏转载", "没有录制任何画面"])
+def test_promising_not_to_use_recordings_is_fine(text):
+    """2026-12-14 사이트: 첫 문장 때문에 세 원고가 모두 떨어졌다."""
+    assert "H18" not in codes(bad(lambda p: p["copyright_checklist"].append(text)), pb=PB)
+    assert "H18" not in {e["code"] for e in ps.check_shots(bad(lambda p: p["assets_needed"][0].update(how_to_get_zh=text)))["errors"]}
+
+
 @pytest.mark.parametrize("text", ["登录界面弹出", "我登录之后第一件事", "我打破了记录", "新纪录诞生的结算画面", "图鉴里收录的角色", "墙上的录音机", "主播台上的奖杯"])
 def test_ordinary_words_are_not_recording(text):
     assert "H18" not in {e["code"] for e in ps.check_shots(bad(lambda p: p["shots"][1].update(visual_zh=text, line_zh="全程一共只用了四十秒钟")))["errors"]}

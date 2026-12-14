@@ -124,7 +124,7 @@ def review_for_site(ws, rec: Dict) -> Dict:
     actions = {c["action"] for c in rec["choices"].values()}
     rv = v.get("reviewer") or {}
     return {"review_id": rec["review_id"], "digest": rec["digest"], "round": rec["round"],
-            "passed": bool(v.get("passed")), "can_approve": "approve" in actions, "can_rewrite": "rewrite" in actions,
+            "passed": bool(v.get("passed")), "can_approve": hr.machine_ok(v), "kept_previous": bool(v.get("kept_previous")), "can_rewrite": "rewrite" in actions,
             "rewrites_left": max(0, config.PLAN_MAX_REWRITES - rec["round"] + 1) if "rewrite" in actions else 0,
             "drafts": len(v.get("rounds") or []),
             "scores": [{k: s.get(k) for k in ("name", "score", "reason_zh")} for s in rv.get("scores") or []],

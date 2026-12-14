@@ -97,9 +97,10 @@ def _can_rewrite(ws: Workspace, round_: int) -> bool:
     return round_ <= config.PLAN_MAX_REWRITES and not over_budget(ws)
 
 
-def can_approve(v: Dict) -> bool:
-    """사람이 批准 할 수 있는가. 점수가 낮은 것은 사람이 보고 정하고(사용자 결정 2026-12-13), 아래는 여전히 막는다:
-    硬标准 미통과, 评审을 못 받음, 评审이 '점수와 상관없이 발표하면 안 되는 문제'(방향 이탈·이미 지난 내용 포함)를 찾음."""
+def machine_ok(v: Dict) -> bool:
+    """기계 검사가 막을 이유가 없는가(점수가 낮은 것은 이유가 아니다). 硬标准 미통과, 评审을 못 받음,
+    评审이 '점수와 상관없이 발표하면 안 되는 문제'(방향 이탈·이미 지난 내용 포함)를 찾음 → False.
+    批准 을 막지는 않는다: 사람의 판단이 가장 높다(사용자 결정 2026-12-14). 이유를 보여 주고, 放弃 때 환불할지와 기록에만 쓴다."""
     rv = v.get("reviewer") or {}
     return bool((v.get("rule_check") or {}).get("passed") and rv.get("scores")
                 and not any(i["code"] in CANNOT_APPROVE for i in rv.get("issues") or []))
@@ -112,7 +113,7 @@ def _plan_html(plan: Dict, v: Dict, round_: int, can_rewrite: bool, cost: Any) -
         _esc(plan.get("game")), _esc(plan.get("content_type")), _esc(plan.get("target_duration_sec")),
         _esc((plan.get("score_reference") or {}).get("score"))),
         "<p>%s</p>" % ("机器检查：通过" if v.get("passed") else "<b>硬标准通过，但 AI 评审没有全部达标。偏弱的地方写在下面，由你决定要不要批准</b>"
-                        if can_approve(v) else "<b>机器检查：未通过，所以不能批准，只能打回或放弃</b>"),
+                        if machine_ok(v) else "<b>机器检查：未通过，原因写在下面。你仍然可以人工审核通过</b>"),
         "<p><b>给谁看、看完得到什么：</b>%s</p>" % _esc(plan.get("audience_promise_zh")),
         "<h3>选题依据</h3><p>%s</p>" % _esc(plan.get("rationale_zh")),
         "<h3>开场钩子</h3>" + li("%s%s：%s" % (h.get("type"), "（采用）" if h.get("type") == plan.get("selected_hook") else "",
@@ -148,9 +149,7 @@ def _plan_html(plan: Dict, v: Dict, round_: int, can_rewrite: bool, cost: Any) -
 
 def _plan_request(ws: Workspace, round_: int) -> Dict:
     plan, v = w5_planner.assemble_plan(ws), ws.cache.get("plan_validation") or {}
-    choices: Dict[str, Dict] = {}
-    if can_approve(v):
-        choices[APPROVE] = {"action": "approve"}
+    choices: Dict[str, Dict] = {APPROVE: {"action": "approve"}}  # 기계 검사를 통과하지 못해도 사람은 통과시킬 수 있다
     can = _can_rewrite(ws, round_)
     if can:
         choices[REWRITE] = {"action": "rewrite"}
@@ -188,6 +187,8 @@ def _wait(ws: Workspace, client: ReviewClient, rec: Dict) -> Dict:
         return rec
     # 판정: 같은 요청·같은 단계·같은 내용에 대한 답만 인정한다
     choice = rec["choices"].get(r.get("decision") or "")
+    if choice is None and stage == "plan" and r.get("decision") == APPROVE:  # 批准 선택지가 없던 때(2026-12-14 이전)에 보낸 요청
+        choice = {"action": "approve"}
     if r["status"] == "expired":
         rec.update(status="expired", action="stop", comment="")
     elif r.get("review_id") != rec["review_id"] or r.get("stage") != stage or r.get("digest") != rec["digest"] or choice is None:

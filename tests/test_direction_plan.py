@@ -119,10 +119,10 @@ def test_length_in_the_direction(topic, said):
 
 
 @pytest.mark.parametrize("over,code", [({"follows_direction": False}, "direction"), ({"expired": True}, "expired")])
-def test_off_topic_or_expired_cannot_be_approved(over, code):
+def test_off_topic_or_expired_is_flagged_to_the_person(over, code):
     r = ev.judge({"scores": scores(5), "blocking_issues": [], "topic_check": dict(ON, **over), "minor": []}, HAY, TOPIC)
     assert not r["passed"] and [i["code"] for i in r["issues"]] == [code] and "换成" not in r["issues"][0]["fix_hint"].replace("换成现在", "")
-    assert not hr.can_approve({"rule_check": {"passed": True}, "reviewer": r})
+    assert not hr.machine_ok({"rule_check": {"passed": True}, "reviewer": r})
 
 
 def test_reviewer_must_judge_the_direction():

@@ -252,10 +252,13 @@ def build_report(ws: Workspace, summary_ko: str) -> BiliReport:
 
     plan, validation = assemble_plan(ws), ws.cache.get("plan_validation")
     if plan is not None:
-        machine_ok = bool(validation and (hr.can_approve(validation) if config.HUMAN_REVIEW else validation["passed"]))
-        human_ok = hr.plan_approved(ws) if config.HUMAN_REVIEW else True
-        plan["status"] = "validated" if machine_ok and human_ok else "needs_review"
-        if not machine_ok:
+        machine_ok = bool(validation and (hr.machine_ok(validation) if config.HUMAN_REVIEW else validation["passed"]))
+        human_ok = hr.plan_approved(ws) if config.HUMAN_REVIEW else machine_ok
+        plan["status"] = "validated" if human_ok else "needs_review"  # 사람 승인이 켜져 있으면 사람의 판단이 가장 높다
+        if human_ok and not machine_ok:
+            validation = dict(validation or {}, human_override=True)
+            ws.warnings.append("策划案 %s 没有通过机器检查，由人工审核通过" % plan["plan_id"])
+        elif not machine_ok:
             ws.warnings.append("策划案 %s 未通过校验，需要人工审核" % plan["plan_id"])
         elif not human_ok:
             ws.warnings.append("策划案 %s 还没有得到人工批准" % plan["plan_id"])

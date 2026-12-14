@@ -5,7 +5,7 @@ import pytest
 
 from bili_agent import config, site_worker as sw
 from bili_agent.agents.supervisor import BiliSupervisor
-from bili_agent.agents.workers import w7_human_review as hr
+from bili_agent.agents.workers import w5_planner, w7_human_review as hr
 from bili_agent.tools import wiki_review
 from bili_agent.tools.alias_store import AliasStore
 
@@ -90,12 +90,54 @@ def test_low_scores_are_the_creators_call(site, monkeypatch):
     assert saved["plan"]["status"] == "validated" and not saved["plan_validation"]["passed"]  # 评审 결과는 고치지 않고 남긴다
 
 
-def test_what_a_person_cannot_approve():
+def test_what_the_machine_objects_to():
     ok = {"rule_check": {"passed": True}, "reviewer": {"scores": [{"score": 3}], "issues": [{"code": "tone"}]}}
-    assert hr.can_approve(ok)
-    assert not hr.can_approve(dict(ok, rule_check={"passed": False}))        # 硬标准 미통과
-    assert not hr.can_approve(dict(ok, reviewer={"scores": [], "issues": []}))  # 评审을 못 받음
-    assert not hr.can_approve(dict(ok, reviewer={"scores": [{"score": 5}], "issues": [{"code": "blocking"}]}))  # 발표하면 안 되는 문제
+    assert hr.machine_ok(ok)
+    assert not hr.machine_ok(dict(ok, rule_check={"passed": False}))         # 硬标准 미통과
+    assert not hr.machine_ok(dict(ok, reviewer={"scores": [], "issues": []}))  # 评审을 못 받음
+    assert not hr.machine_ok(dict(ok, reviewer={"scores": [{"score": 5}], "issues": [{"code": "blocking"}]}))  # 발표하면 안 되는 문제
+
+
+@pytest.fixture
+def failing(monkeypatch):
+    """코드 검사를 끝내 통과하지 못하는 기획안 (2026-12-14 사이트에서 版权清单 하나 때문에 세 번 다 떨어진 경우)."""
+    err = {"code": "H18", "field": "copyright_checklist", "location": "版权清单", "problem": "这里却写着「录屏」", "fix_hint": "删掉"}
+    monkeypatch.setattr(w5_planner, "rule_check", lambda ws: {"passed": False, "errors": [dict(err)], "warnings": []})
+
+
+def test_a_person_can_approve_what_the_machine_refused(site, failing):
+    out, done, _ = site(FIRST)
+    r = done["p_review"]
+    assert out == "awaiting" and not r["can_approve"] and r["problems"][0]["where"] == "版权清单"
+    out, done2, _ = site(AGAIN, answer(done, "approve"))
+    assert out == "done" and len(done2["p_plan"]["shots"]) == 10
+    saved = json.loads(next(config.SITE_DIR.glob("*_run2.json")).read_text(encoding="utf-8"))
+    assert saved["plan"]["status"] == "validated" and saved["plan_validation"]["human_override"] and not saved["plan_validation"]["passed"]
+
+
+def test_requests_sent_before_the_button_existed_can_be_approved(site, failing):
+    _, done, _ = site(FIRST)
+    cp = next(config.PENDING_DIR.glob("*.json"))                             # 批准 선택지가 없던 때에 저장한 작업
+    d = json.loads(cp.read_text(encoding="utf-8"))
+    del d["cache"]["human_reviews"][-1]["choices"][hr.APPROVE]
+    cp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    assert site(AGAIN, answer(done, "approve"))[0] == "done"
+
+
+@pytest.mark.parametrize("revised", [None, {"summary_ko": "수정"}])
+def test_a_rewrite_that_changes_nothing_keeps_the_plan(site, monkeypatch, revised):
+    """2026-12-14 사이트: 의견이 「挺好的…」 라 고칠 것이 없었는데 실패로 처리하고 원고를 버렸다."""
+    _, done, _ = site(FIRST)
+    real = w5_planner.revise
+    monkeypatch.setattr(w5_planner, "revise", lambda *a, **k: revised)
+    out, kept, _ = site(AGAIN, answer(done, "rewrite", "挺好的，直接出成稿"))
+    r = kept["p_review"]
+    assert out == "awaiting" and r["kept_previous"] and kept["p_plan"]["titles"] == done["p_plan"]["titles"]
+    assert r["review_id"] != done["p_review"]["review_id"] and r["rewrites_left"] == 1 and r["scores"]
+    monkeypatch.setattr(w5_planner, "revise", real)
+    out, again, _ = site(AGAIN, answer(kept, "rewrite", "开头再快一点"))       # 다시 돌려보내도 이어진다
+    assert out == "awaiting" and not again["p_review"]["kept_previous"]
+    assert site(AGAIN, answer(again, "approve"))[0] == "done"
 
 
 def test_failures_are_reported_so_the_site_refunds(site, monkeypatch):
