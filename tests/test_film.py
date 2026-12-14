@@ -2,6 +2,7 @@
 import json
 import math
 import struct
+import subprocess
 import wave
 
 import pytest
@@ -36,6 +37,22 @@ def test_lines_are_grouped_for_one_breath_and_keep_their_place():
     assert rows[0]["say"].startswith("怎么取？") and all(fv.weight(r["say"]) <= fv.LONG + 1 for r in rows)
     assert "".join(c["show"] for r in rows for c in r["parts"]) == "".join(c["show"] for c in parts)
     assert fv.script([{"no": 7, "line_zh": line}])[0]["id"] == rows[0]["id"]  # 같은 말이면 다시 읽지 않는다
+
+
+def test_western_marks_are_read_like_chinese_ones():
+    """2026-12-14 완성본: 대사가 영어식 쉼표라 한 덩어리로 읽혀 말 중간이 0.9초씩 비었다."""
+    assert fv.full("先说结论:想要1,000美元,好吗?") == "先说结论：想要1,000美元，好吗？" and fv.full("3:30 见!") == "3:30 见！"
+    say = [r["say"] for r in fv.script([{"no": 1, "line_zh": "射柯克,或者谁也不射,选择决定奖励。"}])]
+    assert say == ["射柯克，或者谁也不射，选择决定奖励。"]
+    assert "bag 后房子开放" in fv.script([{"no": 1, "line_zh": "做完《What's in the bag?》后房子开放。"}])[0]["say"]
+
+
+def test_no_scrap_is_read_alone():
+    """'四、' 만 따로 읽으면 다른 사람 목소리처럼 들렸다."""
+    line = "四、臭猿其实叫哈里·谢里克，十年前失踪，被沼泽孢子毁容，柯克明知如此仍追捕他。"
+    rows = fv.script([{"no": 1, "line_zh": line}])
+    assert rows[0]["say"].startswith("第四，臭猿") and rows[0]["parts"][0]["show"] == "四"  # 화면 글은 그대로
+    assert all(fv.weight(r["say"]) >= fv.SHORT for r in rows)
 
 
 def test_clause_times_snap_to_real_pauses():
@@ -131,8 +148,14 @@ def test_cards_stay_long_enough_and_items_follow_the_voice(tmp_path):
     assert scenes[0]["start"] == 0 and all(a["end"] == b["start"] for a, b in zip(scenes, scenes[1:])) and length == round(scenes[-1]["end"], 2)
     for s in scenes[1:]:
         c = s["card"]
-        assert c["off"] - c["on"] >= fp.CARD_MIN and c["off"] - c["times"][-1] >= fp.READ - 0.01 and c["times"] == sorted(c["times"])
+        read, least = fp.hold(s["d"]["card"])
+        assert c["off"] - c["on"] >= least and c["off"] - c["times"][-1] >= read - 0.01 and c["times"] == sorted(c["times"])
     assert scenes[1]["card"]["times"][1] > scenes[1]["card"]["times"][0] + 0.5  # 두 번째 항목은 그 말을 할 때 나온다
+
+
+def test_only_cards_with_little_text_may_leave_early():
+    assert fp.hold({"title": "臭猿支线奖金", "items": [{"text": "10000美元"}]}) == (fp.LIGHT_READ, fp.LIGHT_MIN)
+    assert fp.hold({"title": "三种选择的奖金", "items": [{"text": "射臭猿"}, {"text": "射柯克"}, {"text": "不开枪"}]}) == (fp.READ, fp.CARD_MIN)
 
 
 def test_a_card_without_a_cue_waits_for_its_words(tmp_path):
@@ -162,11 +185,11 @@ def test_missing_titles_are_told_and_alarms_are_rationed():
 
 
 def test_the_camera_never_leaves_the_picture():
-    for kind in ("push", "close", "pull", "pan"):
+    for kind in ("push", "close", "pull", "pan", "hold"):
         for f in ([0, 0, 0.1, 0.1], [0.85, 0.85, 0.15, 0.15], [0, 0, 1, 1], [0.4, 0.4, 0.05, 0.05]):
             pts, _ = fp.camera(kind, 0, 4, f, 2.5, 1)
             for _, x, y, z, _ in pts:
-                assert z >= 1.05 and x - 0.5 / z >= -0.001 and x + 0.5 / z <= 1.001 and y - 0.5 / z >= -0.001 and y + 0.5 / z <= 1.001
+                assert z >= 1.04 and x - 0.5 / z >= -0.001 and x + 0.5 / z <= 1.001 and y - 0.5 / z >= -0.001 and y + 0.5 / z <= 1.001
 
 
 def test_a_site_logo_is_cut_away_and_the_focus_moves_with_it(tmp_path):
@@ -177,6 +200,20 @@ def test_a_site_logo_is_cut_away_and_the_focus_moves_with_it(tmp_path):
     out = Image.open(tmp_path / "o.jpg")
     assert out.size == (1920, 1080) and all(out.getpixel((x, y))[0] < 200 for x in range(0, 400, 40) for y in range(0, 200, 20))
     assert r["focus"][2] == pytest.approx(0.2 / 0.85, abs=0.01)
+
+
+def test_a_recording_plays_for_its_shot_and_names_its_maker(tmp_path):
+    (tmp_path / "img").mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=60:duration=14", "-pix_fmt", "yuv420p", str(tmp_path / "img" / "r.mp4")], check=True)
+    line = {"no": 1, "source": "游戏画面", "line_zh": "臭猿被扛上直升机，柯克支付一万美元，起飞后臭猿苏醒，直升机坠毁，所有人都死在了这里。", "screen_text_zh": "", "visual_zh": "", "start_sec": 0, "end_sec": 9}
+    clip = {"id": "V01", "shot": 1, "from": "", "file": "img/r.mp4", "at": 1.0, "length": 12.0, "crop": [0.1, 0.04, 0.8], "by": "YouTube @someone CC BY"}
+    material = {"images": [], "shots": [{"no": 1, "picks": []}], "clips": [clip]}
+    made = fp.build({"shots": [line]}, material, tmp_path / "img", [shot(1)], voiced(tmp_path, [line]), tmp_path / "p")
+    assert made["length"] > fp.CUT_MAX and len(made["cuts"]) == 1  # 녹화는 길어도 같은 화면으로 다시 자르지 않는다
+    frames = sorted((tmp_path / "p" / "img" / "V01_0").glob("*.jpg"))
+    assert len(frames) == made["cuts"][0]["n"] >= made["length"] * fp.FPS and Image.open(frames[0]).size == (1600, 900)
+    html = (tmp_path / "p" / "index.html").read_text(encoding="utf-8")
+    assert "录像 YouTube @someone CC BY · AI 配音" in html and '"n": %d' % len(frames) in html and "r.mp4" not in html
 
 
 def test_a_tag_avoids_the_side_with_game_text():
@@ -231,6 +268,24 @@ def test_a_folder_with_everything_comes_out(tmp_path, monkeypatch):
     assert all(c["s"] <= made["length"] for c in made["cuts"]) and [c["s"] for c in made["cuts"]] == sorted(c["s"] for c in made["cuts"])
     for name in {c["img"] for c in made["cuts"]}:
         assert (tmp_path / "out" / "project" / "img" / name).exists()
+
+
+def test_recordings_are_looked_for_after_the_cards_and_only_once(tmp_path, monkeypatch):
+    (tmp_path / "material.json").write_text(json.dumps({"shots": [{"no": n, "picks": p} for n, p in PICKS.items()], "images": list(IMAGES.values())}))
+    monkeypatch.setattr(fv, "make", lambda rows, voice: tmp_path)
+    monkeypatch.setattr(fv, "measure", lambda rows, folder: voiced(tmp_path))
+    monkeypatch.setattr(fp, "build", lambda plan, material, *a: {"length": 1.0, "cuts": material["clips"], "sounds": []})
+    asked = []
+
+    def clips(scenes):
+        asked.append([(s["no"], bool(s["card"])) for s in scenes])
+        m = json.loads((tmp_path / "material.json").read_text())
+        (tmp_path / "material.json").write_text(json.dumps(dict(m, clips=["V01"])))
+
+    for _ in range(2):
+        ws = Workspace(BiliTask(intent="game_deep_dive", game="gta6"), AliasStore.load())
+        assert film_maker.make(ws, None, {"shots": SHOTS}, tmp_path, tmp_path / "out", given=good(), clips=clips)["cuts"] == ["V01"]
+    assert asked == [[(1, False), (2, True), (3, True)]]
 
 
 # ── 연출 담당과의 대화 ───────────────────────────────────

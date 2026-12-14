@@ -5,11 +5,15 @@
   cards     카드 HTML (동작은 film/runtime.js 가 data-fx·data-t 를 읽어 만든다)
   build     폴더에 index.html + 그림 + 소리를 놓는다 → HyperFrames 가 영상으로 굽는다
 
+녹화(움직이는 화면)는 material 의 clips {id, shot, from, file, at, length, crop, by} 에 있다(w11_clips). 그 구간을 장면 길이만큼 프레임으로 풀어 쓴다.
+소리는 쓰지 않는다. crop 은 [왼쪽, 위, 너비](0–1, 16:9) 로, 게임 자막·미니맵·표시를 잘라 내는 자리다.
+
 사용자가 정한 것(2026-12-14): 글이 많은 화면은 3.5초 넘게 머문다 / 효과음은 뜻이 있는 곳에만 / AI 配音 표시.
 """
 import json
 import re
 import shutil
+import subprocess
 from html import escape
 from math import log
 from pathlib import Path
@@ -18,13 +22,16 @@ from typing import Dict, List, Optional, Tuple
 from PIL import Image, ImageFilter, ImageStat
 
 from .. import config
+from . import film_proc
 from ..agents.workers.w10_director import CARDS, NONE, find, units
 
 RUNTIME = Path(__file__).resolve().parent.parent / "film"
-GAP, LEAD, TAIL = 0.42, 0.3, 0.5      # 문장 사이, 镜头 시작에서 말까지, 말 끝에서 다음 镜头 까지
+GAP, LEAD, TAIL = 0.3, 0.2, 0.34      # 문장 사이, 镜头 시작에서 말까지, 말 끝에서 다음 镜头 까지
 READ, CARD_MIN = 1.9, 3.5             # 마지막 항목이 나온 뒤 머무는 시간, 카드가 떠 있는 최소 시간
+LIGHT, LIGHT_READ, LIGHT_MIN = 12, 0.9, 1.9  # 글이 이만큼도 안 되는 카드는 금방 읽힌다: 다 읽을 때까지 말이 비지 않게 짧게 둔다
 CUT_MIN, CUT_MAX = 1.9, 5.8           # 그림 하나가 나오는 최소 시간, 이보다 길면 같은 그림을 다른 구도로 한 번 더 자른다
 WIDE, MUSIC_LEN = 1660, 203.6         # 카드 자리의 너비, 배경 음악의 길이
+CLIP_W, FPS, OVER, SLOW = 1600, 30, 0.6, 0.7  # 녹화 프레임의 너비, 초당 프레임, 다음 장면으로 넘어가는 동안 더 쓰는 길이, 모자라면 이만큼까지 느리게
 SOUND_GAP, SOUND_EVERY = 5.0, 12.0    # 효과음 사이의 최소 간격, 평균 몇 초에 하나까지
 
 
@@ -102,6 +109,21 @@ def prepare(src: Path, focus: List[float], mark: str, out: Path) -> Dict:
     return {"focus": f or [0, 0, 1, 1], "tag": _tag_side(im, f) if f else "", "zmax": round(min(max(real / 1920 * 2.5, 1.35), 3.2), 2)}
 
 
+def prepare_clip(src: Path, clip: Dict, span: float, out: Path) -> int:
+    """녹화의 한 구간 → out/0001.jpg … (FPS). 길이가 모자라면 조금 느리게 틀고, 어두우면 밝힌다. 돌려주는 값은 프레임 수."""
+    x, y, w = clip["crop"]
+    speed = min(max(clip["length"] / (span + OVER), SLOW), 1)
+    cut = "crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f" % (w, w, x, y)
+    read = ["ffmpeg", "-v", "error", "-nostdin", "-ss", "%.3f" % clip["at"], "-t", "%.3f" % clip["length"], "-i", str(src), "-an"]
+    gray = subprocess.run(read + ["-vf", "fps=1,%s,scale=64:36,format=gray" % cut, "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    mean = sum(gray) / max(len(gray), 1) / 255
+    gamma = min(max(log(max(mean, 0.01)) / log(0.27), 1), 1.5)  # prepare 와 같은 기준
+    out.mkdir(parents=True, exist_ok=True)
+    film_proc.run(read + ["-vf", "%s,setpts=PTS/%.4f,fps=%d,scale=%d:%d:flags=lanczos,eq=gamma=%.3f" % (cut, speed, FPS, CLIP_W, CLIP_W * 9 // 16, gamma),
+                          "-frames:v", str(int((span + OVER) * FPS) + 1), "-q:v", "3", str(out / "%04d.jpg")])
+    return len(list(out.glob("*.jpg")))
+
+
 # ── 시각 ──────────────────────────────────────────────────
 
 def _share(text: str, other: str) -> float:
@@ -113,6 +135,12 @@ def _share(text: str, other: str) -> float:
             left.remove(c)
             hit += 1
     return hit / len(want) if want else 0.0
+
+
+def hold(card: Dict) -> Tuple[float, float]:
+    """마지막 항목 뒤에 머무는 시간과, 카드가 떠 있는 최소 시간"""
+    light = units((card.get("title") or "") + "".join(i["text"] for i in card.get("items") or [])) <= LIGHT
+    return (LIGHT_READ, LIGHT_MIN) if light else (READ, CARD_MIN)
 
 
 def card_on(card: Dict, clock: "Clock", start: float) -> float:
@@ -151,7 +179,7 @@ def timeline(shots: List[Dict], direction: List[Dict], rows: List[Dict]) -> Tupl
     """rows = film_voice.measure 의 결과. 각 镜头 에 start·end·clock·카드 시각을 붙인다."""
     out, t = [], 0.0
     for n, (shot, d) in enumerate(zip(shots, direction)):
-        start, v, parts, voice = t, t + LEAD + (0.15 if d["section"] or n == 0 else 0), [], []
+        start, v, parts, voice = t, t + LEAD + (0.15 if n == 0 else 0), [], []
         for r in (r for r in rows if r["shot"] == shot["no"]):
             voice.append({"file": r["file"], "at": v, "length": r["length"]})
             parts += [(c, v + a, v + b) for c, (a, b) in zip(r["parts"], r["times"])]
@@ -174,10 +202,11 @@ def timeline(shots: List[Dict], direction: List[Dict], rows: List[Dict]) -> Tupl
             if off and off < end - 1.0:
                 card = {"on": on, "off": off, "times": times}
             else:
-                end = max(end, on + CARD_MIN, (times[-1] if times else on) + READ + (0.5 if c.get("stamp") else 0))
+                read, least = hold(c)
+                end = max(end, on + least, (times[-1] if times else on) + read + (0.5 if c.get("stamp") else 0))
                 card = {"on": on, "off": None, "times": times}
         if n + 1 < len(direction) and direction[n + 1]["section"]:
-            end += 0.3
+            end += 0.15
         if n + 1 == len(shots):
             end = max(end, said + 2.6)
         if card and card["off"] is None:
@@ -188,6 +217,48 @@ def timeline(shots: List[Dict], direction: List[Dict], rows: List[Dict]) -> Tupl
 
 
 # ── 카메라 ────────────────────────────────────────────────
+
+def spans(s: Dict, clips: List[Dict]) -> List[Tuple[float, float, Dict]]:
+    """镜头 안에서 각 녹화가 나오는 (시작, 끝). from 의 말이 들리는 때부터이고, 너무 짧게 나올 것은 뺀다."""
+    row: List[Tuple[float, Dict]] = []
+    for c in clips:
+        at = s["clock"].at(c["from"], 0) - 0.1 if c.get("from") else s["start"]
+        at = s["start"] if not row and at - s["start"] < CUT_MIN else at
+        if s["end"] - at >= CUT_MIN and (not row or at - row[-1][0] >= CUT_MIN):
+            row.append((at, c))
+    return [(at, row[k + 1][0] if k + 1 < len(row) else s["end"], c) for k, (at, c) in enumerate(row)]
+
+
+def bare(s: Dict, a: float, b: float) -> Tuple[float, float]:
+    """a–b 안에서 카드가 덮지 않은 가장 긴 구간. 카드는 어느 종류든 뒤 화면을 어둡게 해서 녹화가 보이지 않는다."""
+    if not s["card"]:
+        return a, b
+    on, off = min(max(s["card"]["on"], a), b), min(max(s["card"]["off"], a), b)
+    return max((a, on), (off, b), key=lambda p: p[1] - p[0])
+
+
+def with_clips(scenes: List[Dict], clips: List[Dict]) -> None:
+    """찾아 둔 녹화를 그림 자리에 끼운다. 녹화는 그 말이 시작되는 때부터 나오고, 모자라는 뒤쪽은 연출이 고른 그림으로 잇는다.
+
+    실제로 읽은 길이를 알아야 하므로 시각이 정해진 뒤에 한다. 들어갈 자리가 너무 짧은 녹화는 쓰지 않는다."""
+    for s in scenes:
+        row = spans(s, [c for c in clips if c["shot"] == s["no"]])
+        pics, out = s["d"]["pictures"], []
+        if row and row[0][0] > s["start"]:
+            if pics:
+                out.append(dict(pics[0], at=s["start"]))
+            else:
+                row[0] = (s["start"],) + row[0][1:]
+        for at, end, c in row:
+            show = {"image": c["id"], "from": "", "label": "", "focus": None, "at": at}
+            if end - at <= c["length"] / SLOW - OVER:
+                out.append(show)
+            elif pics:
+                split = min(at + c["length"] - OVER, end - CUT_MIN)
+                out += [show, dict(pics[-1], at=split)] if split - at >= CUT_MIN else [dict(pics[-1], at=at)]
+        if any(p["image"] in {c["id"] for _, _, c in row} for p in out):
+            s["d"] = dict(s["d"], pictures=out)
+
 
 def _inside(x: float, y: float, z: float, r: float) -> List[float]:
     """보이는 네모가 그림 밖으로 나가지 않게 한다(기울기와 흔들림만큼 여유)."""
@@ -202,7 +273,9 @@ def camera(kind: str, s: float, e: float, f: List[float], zmax: float, flip: int
     full = max(f[2], f[3]) > 0.8
     near = min(max(0.5 / max(f[2], f[3]), min(max(0.62 / max(f[2], f[3]), 1.12), 1.35)), zmax) if not full else 1.35  # 큰 물건에는 덜 다가간다(네모가 화면을 넘지 않게)
     d, tilt = e - s, 0.018 * flip
-    if kind == "push":      # 넓게 → 중요한 곳으로
+    if kind == "hold":      # 녹화: 화면이 스스로 움직이므로 거의 그대로 둔다
+        arrive, pts = None, [(s, 0.5, 0.5, 1.04, 0), (e, 0.5, 0.5, 1.08, 0)]
+    elif kind == "push":    # 넓게 → 중요한 곳으로
         arrive = s + min(1.3, d * 0.45)
         pts = [(s, 0.5 + (cx - 0.5) * 0.3, 0.5 + (cy - 0.5) * 0.3, 1.1, tilt), (arrive, cx, cy, near * 0.95, 0), (e, cx, cy, near * 1.03, -tilt / 3)]
     elif kind == "close":   # 이미 가까이 → 더 가까이 (같은 그림의 두 번째 구도)
@@ -225,7 +298,7 @@ def cuts(scenes: List[Dict], picks: Dict[int, Dict[str, Dict]], images: Dict[Tup
     for s in scenes:
         shown: List[Tuple[float, Dict]] = []
         for p in s["d"]["pictures"]:
-            at = s["start"] if not shown else s["clock"].at(p["from"], 0) - 0.1
+            at = s["start"] if not shown else p["at"] if "at" in p else s["clock"].at(p["from"], 0) - 0.1
             if not shown or (at - shown[-1][0] >= CUT_MIN and s["end"] - at >= CUT_MIN - 0.3):
                 shown.append((at, p))
         if not shown:  # 그림이 없는 镜头: 앞 그림을 뒤에 둔다
@@ -243,14 +316,14 @@ def cuts(scenes: List[Dict], picks: Dict[int, Dict[str, Dict]], images: Dict[Tup
             small = max(f[2], f[3]) <= 0.75
             spans = [(at, end)]
             on, off = (s["card"]["on"], s["card"]["off"]) if s["card"] else (end, end)
-            if end - at > CUT_MAX and not covered:  # 오래 머무는 그림은 말이 끊기는 자리에서 다른 구도로 자른다(카드를 읽는 동안에는 자르지 않는다)
+            if end - at > CUT_MAX and not covered and not im.get("clip"):  # 오래 머무는 그림은 말이 끊기는 자리에서 다른 구도로 자른다(카드를 읽는 동안에는 자르지 않는다)
                 stops = [a for _, a, _ in s["clock"].parts if at + CUT_MIN < a < end - CUT_MIN and not on - 0.2 < a < off - 0.2]
                 stops += [off] if at + CUT_MIN < off < end - CUT_MIN else []
                 mid = min(stops, key=lambda a: abs(a - (at + end) / 2), default=None if s["card"] else (at + end) / 2)
                 spans = [(at, mid - 0.06), (mid - 0.06, end)] if mid else spans
             for j, (a, b) in enumerate(spans):
                 flip = -flip
-                kind = "pan" if covered else ("close" if fit != "背景" else "pull") if j else "push" if fit != "背景" else ("pan" if len(out) % 2 else "pull")
+                kind = "hold" if im.get("clip") else "pan" if covered else ("close" if fit != "背景" else "pull") if j else "push" if fit != "背景" else ("pan" if len(out) % 2 else "pull")
                 cam, arrive = camera(kind, a, b, f, zmax, flip)
                 first = not out
                 burn = s["d"]["mood"] == "火" and i == 0 and j == 0 and not first
@@ -258,6 +331,8 @@ def cuts(scenes: List[Dict], picks: Dict[int, Dict[str, Dict]], images: Dict[Tup
                 if tr[0] in ("whip", "zoom") and len(out) > 1 and tr[0] == out[-1]["tr"][0] == out[-2]["tr"][0]:
                     tr = ["zoom", 0.44] if tr[0] == "whip" else ["whip", 0.36]
                 out.append({"s": round(a, 3), "img": im.get("img") or im["file"], "f": f, "tr": tr, "cam": cam, "ember": int(s["d"]["mood"] == "火"), "zmax": zmax, "site": im.get("site", "")})
+                if im.get("clip"):
+                    out[-1]["clip"] = im["clip"]
                 if arrive and small and p.get("focus"):  # 담당이 그림을 보고 짚은 곳에만 네모를 그린다
                     on, off = arrive + 0.05, b
                     if s["card"] and s["card"]["on"] < off and s["card"]["off"] > on:  # 카드가 떠 있는 동안에는 그리지 않는다
@@ -454,6 +529,7 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
     (folder / "a").mkdir()
     picks = {s["no"]: {p["image"]: p for p in s["picks"]} for s in material["shots"]}
     info = {i["id"]: i for i in material["images"]}
+    clips = material.get("clips") or []
     made: Dict[str, Dict] = {}
     images: Dict[Tuple[int, str], Dict] = {}
     for d in direction:
@@ -466,12 +542,20 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
                 made[key] = dict(prepare(img_dir / info[p["image"]]["file"], focus, mark, folder / "img" / name), file=name,
                                  site=re.sub(r"^www\.", "", info[p["image"]]["page_url"].split("/")[2]))
             images[(d["no"], p["image"])] = made[key]
+    for c in clips:
+        images[(c["shot"], c["id"])] = {"file": c["id"], "focus": [0, 0, 1, 1], "zmax": 1.2, "site": c["by"], "clip": c}
     if not images:  # 그림을 하나도 못 찾아도 카드만으로 만든다
         back = Image.linear_gradient("L").resize((1920, 1080)).convert("RGB").point([v // 14 + 4 for v in range(256)] + [v // 7 + 10 for v in range(256)] + [v // 4 + 18 for v in range(256)])
         back.save(folder / "img" / "back.jpg", quality=92)
         images[(0, "")] = {"file": "back.jpg", "focus": [0, 0, 1, 1], "zmax": 1.5, "site": ""}
     scenes, length = timeline(plan["shots"], direction, rows)
+    with_clips(scenes, clips)
     cut_list, marks = cuts(scenes, picks, images)
+    for k, c in enumerate(cut_list):  # 장면 길이가 정해진 뒤에 녹화를 그만큼만 푼다
+        if c.get("clip"):
+            end = cut_list[k + 1]["s"] if k + 1 < len(cut_list) else length
+            c["img"] = "%s_%d" % (c["img"], k)
+            c["n"] = prepare_clip(img_dir.parent / c["clip"]["file"], c["clip"], end - c["s"], folder / "img" / c["img"])
     r = lambda v: "%.3f" % v  # noqa: E731
     body: List[str] = []
     events: List[Tuple[float, float, str]] = []
@@ -488,8 +572,9 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
             c, hits = s["d"]["card"], []
             inner = card_body(c, card["on"], card["times"], hits)
             events += hits
+            live = next((x for x in reversed(cut_list) if x["s"] <= card["on"] + 0.3), {}).get("clip")  # 뒤가 녹화면 덜 어둡게 해서 움직임이 보이게 한다
             body.append('<div id="c%d" class="clip%s" data-start="%s" data-duration="%s" data-track-index="4" data-out="%s"><div class="veil" %s></div><div class="box" data-drift="%s,%s">%s</div></div>' % (
-                no, " cover" if CARDS[c["type"]][3] else "", r(card["on"]), r(card["off"] - card["on"]), r(card["off"]), _fx("veil", card["on"]), r(card["on"]), r(card["off"]), inner))
+                no, (" cover" if CARDS[c["type"]][3] else "") + (" live" if live else ""), r(card["on"]), r(card["off"] - card["on"]), r(card["off"]), _fx("veil", card["on"]), r(card["on"]), r(card["off"]), inner))
     for k, m in enumerate(marks):
         body.append('<div id="m%d" class="clip" data-start="%s" data-duration="%s" data-track-index="5"><div class="trk" data-uv="%s"><div class="brk" %s><i></i><i></i><i></i><i></i></div>%s</div></div>' % (
             k, r(m["on"]), r(m["off"] - m["on"]), ",".join("%.4f" % v for v in m["uv"]), _fx("frame", m["on"] + 0.05), '<div class="at %s"><div class="tag" %s>%s</div></div>' % (m["side"], _fx("tag", m["on"] + 0.2), escape(m["label"])) if m["label"] else ""))
@@ -498,7 +583,7 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
         body.append('<div id="cap%d" class="clip cap" data-start="%s" data-duration="%s" data-track-index="6"><p style="font-size:%dpx">%s</p></div>' % (k, r(a), r(b - a), size, text))
     for k, c in enumerate(cut_list):
         end = cut_list[k + 1]["s"] if k + 1 < len(cut_list) else length
-        body.append('<div id="cr%d" class="clip credit" data-start="%s" data-duration="%s" data-track-index="7">%s</div>' % (k, r(c["s"]), r(end - c["s"]), escape(" · ".join((["图源 " + c["site"]] if c["site"] else []) + ["AI 配音"]))))
+        body.append('<div id="cr%d" class="clip credit" data-start="%s" data-duration="%s" data-track-index="7">%s</div>' % (k, r(c["s"]), r(end - c["s"]), escape(" · ".join(([("录像 " if c.get("clip") else "图源 ") + c["site"]] if c["site"] else []) + ["AI 配音"]))))
     body.append('<div id="music" class="clip credit low" data-start="%s" data-duration="5.5" data-track-index="8">音乐 “Crypto” Kevin MacLeod (incompetech.com) CC BY 4.0</div>' % r(length - 6))
     audio = []
     for k, v in enumerate(v for s in scenes for v in s["voice"]):
@@ -516,7 +601,7 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
         take = min(MUSIC_LEN - skip, length - at)
         audio.append('<audio id="bgm%d" src="a/music.mp3" data-start="%s" data-duration="%s" data-media-start="%s" data-volume="0.24" data-fade-in="0.4" data-fade-out="1.2" data-track-index="%d"></audio>' % (k, r(at), r(take), r(skip), 11 + k % 2))
         at, skip, k = at + take, 0.0, k + 1
-    film = {"D": length, "cuts": [{k: v for k, v in c.items() if k not in ("zmax", "site")} for c in cut_list], "hits": [[round(t, 3), w] for t, w, _ in sorted(events) if w >= 0.35]}
+    film = {"D": length, "cuts": [{k: v for k, v in c.items() if k not in ("zmax", "site", "clip")} for c in cut_list], "hits": [[round(t, 3), w] for t, w, _ in sorted(events) if w >= 0.35]}
     (folder / "style.css").write_text((RUNTIME / "style.css").read_text(encoding="utf-8"), encoding="utf-8")
     html = """<!doctype html>
 <html lang="zh"><head><meta charset="UTF-8" /><meta name="viewport" content="width=1920, height=1080" /><script src="a/gsap.min.js"></script>

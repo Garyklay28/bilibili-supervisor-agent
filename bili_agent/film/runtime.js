@@ -48,9 +48,20 @@ function depth(f) {
   if (f[2] < .7) { g.filter = "blur(16px)"; g.fillStyle = "#f0f0f0"; g.beginPath(); g.roundRect(f[0] * 480 - 6, f[1] * 270 - 6, f[2] * 480 + 12, f[3] * 270 + 12, 20); g.fill(); }
   return upload(c);
 }
-for (const c of CUTS) dep[c.img] = dep[c.img] || depth(c.f);
+const flat = document.createElement("canvas"); flat.width = flat.height = 2; { const g = flat.getContext("2d"); g.fillStyle = "#666"; g.fillRect(0, 0, 2, 2); }  // 녹화는 깊이를 어림하지 않는다
+for (const c of CUTS) dep[c.img] = dep[c.img] || (c.n ? upload(flat) : depth(c.f));
 let ready = false;
-const load = Promise.all([...new Set(CUTS.map((c) => c.img))].map((n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => { tex[n] = upload(i); ok(); }; i.onerror = () => no(new Error("image " + n)); i.src = "img/" + n; }))).then(() => { ready = true; });
+const picture = (n) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(upload(i)); i.onerror = () => no(new Error("image " + n)); i.src = "img/" + n; });
+const load = Promise.all([...new Set(CUTS.filter((c) => !c.n).map((c) => c.img))].map((n) => picture(n).then((x) => { tex[n] = x; }))).then(() => { ready = true; });
+/* 녹화: n 장의 프레임(초당 30). 그 시각에 필요한 것만 읽고, 오래된 것은 버린다 */
+const FR = new Map(), KEEP = 8;
+const cutAt = (t) => { let i = 0; while (i < CUTS.length - 1 && t >= CUTS[i + 1].s) i++; return i; };
+const nameAt = (c, t) => c.n ? c.img + "/" + String(clamp(Math.floor((t - c.s) * 30 + .01), 0, c.n - 1) + 1).padStart(4, "0") + ".jpg" : c.img;
+const texAt = (c, t) => c.n ? FR.get(nameAt(c, t)) : tex[c.img];
+function frames(t) {
+  const i = cutAt(t), want = [CUTS[i], CUTS[Math.max(0, i - 1)]].filter((c) => c.n).map((c) => nameAt(c, t)), miss = [...new Set(want)].filter((n) => !FR.has(n));
+  return miss.length ? Promise.all(miss.map((n) => picture(n).then((x) => { if (FR.has(n)) gl.deleteTexture(x); else FR.set(n, x); }))).then(() => { for (const n of [...FR.keys()]) if (FR.size > KEEP && !want.includes(n)) { gl.deleteTexture(FR.get(n)); FR.delete(n); } }) : null;
+}
 const MODE = { cut: 0, whip: 1, glitch: 2, zoom: 3, burn: 4 }, A = 1.7778;
 const par = (t, s) => [Math.sin((t - s) * .9 - .9) * .026, Math.cos((t - s) * .7) * .012];
 const TRK = [...document.querySelectorAll(".trk")].map((el) => [el, el.dataset.uv.split(",").map(Number)]);
@@ -58,13 +69,12 @@ const em = document.getElementById("em").getContext("2d");
 const rnd = (i, j) => { const x = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return x - Math.floor(x); };
 function renderAt(t) {
   if (!ready) return;
-  let i = 0; while (i < CUTS.length - 1 && t >= CUTS[i + 1].s) i++;
-  const b = CUTS[i], a = CUTS[Math.max(0, i - 1)], [ty, d] = b.tr, k = d ? clamp((t - b.s) / d) : 1, sk = shake(t);
+  const i = cutAt(t), b = CUTS[i], a = CUTS[Math.max(0, i - 1)], [ty, d] = b.tr, k = d ? clamp((t - b.s) / d) : 1, sk = shake(t);
   const put = (u, c) => { const q = camAt(c, t); gl.uniform4f(u, q[0] + sk[0], q[1] + sk[1], q[2], q[3] + sk[2]); };
   put(U.ca, a); put(U.cb, b); gl.uniform2f(U.pa, ...par(t, a.s)); gl.uniform2f(U.pb, ...par(t, b.s));
   gl.uniform1f(U.mode, k < 1 ? MODE[ty] : 0); gl.uniform1f(U.k, k); gl.uniform1f(U.t, t);
   let h = 0; for (const [q, w] of HIT) if (t >= q) h = Math.max(h, Math.exp(-(t - q) * 8) * w); gl.uniform1f(U.hit, h);
-  [tex[a.img], tex[b.img], dep[a.img], dep[b.img]].forEach((x, n) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, x); });
+  [texAt(a, t), texAt(b, t), dep[a.img], dep[b.img]].forEach((x, n) => { gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, x); });
   gl.viewport(0, 0, W, H); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   // 표시 네모: 그림 속 좌표에 붙어 카메라를 따라간다
   const q = camAt(b, t), pb = par(t, b.s), an = q[3] + sk[2], f = .54 / Math.max(1, q[2] * .7);
@@ -75,8 +85,8 @@ function renderAt(t) {
   for (let n = 0; n < 70; n++) { const z = .35 + rnd(n, 1) * 1.1, sp = (hot ? 95 : 16) * z, life = (H + 80) / sp, ph = ((t + rnd(n, 2) * life) % life) / life, x = rnd(n, 3) * W + Math.sin(t * (1 + rnd(n, 4)) + n) * 40 * z, y = H + 40 - ph * (H + 80); em.globalAlpha = (hot ? .85 * hot : .20) * Math.sin(ph * Math.PI) * (.6 + .4 * Math.sin(t * 9 + n)); em.fillStyle = hot ? (n % 3 ? "#ff9a3d" : "#ffd58a") : "#fff"; em.beginPath(); em.arc(x, y, (hot ? 3.4 : 2.2) * z, 0, 7); em.fill(); }
   em.globalAlpha = 1; gl.finish();
 }
-window.addEventListener("hf-seek", (e) => { const t = e.detail.time; if (ready) renderAt(t); else e.detail.waitUntil(load.then(() => renderAt(t))); });
-load.then(() => renderAt(0));
+window.addEventListener("hf-seek", (e) => { const t = e.detail.time; const wait = ready ? frames(t) : load.then(() => frames(t)); if (wait) e.detail.waitUntil(wait.then(() => renderAt(t))); else renderAt(t); });
+load.then(() => frames(0)).then(() => renderAt(0));
 
 /* ───── 글자와 카드: 요소에 적힌 data-fx(동작)와 data-t(시각)대로 움직인다 ───── */
 const tl = gsap.timeline({ paused: true });

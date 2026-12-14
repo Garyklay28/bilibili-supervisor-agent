@@ -1,6 +1,6 @@
 """자동成片 2–3단계를 잇는다: 배음 → 연출 → 화면 → 영상 파일.
 
-  분镜 + 그림 폴더(w9_material) ─ 배음(이 컴퓨터, 무료) ─ 연출(Claude 1회 또는 기본 연출) ─ HTML ─ 렌더(이 컴퓨터, 무료) → mp4
+  분镜 + 그림 폴더(w9_material) ─ 배음(이 컴퓨터, 무료) ─ 연출(Claude 1회 또는 기본 연출) ─ 녹화 찾기(w11_clips, 고를 때만) ─ HTML ─ 렌더(이 컴퓨터, 무료) → mp4
 
 배음이 먼저다: 카드와 그림이 바뀌는 시각을 실제로 들리는 시각에 맞추기 때문이다.
 """
@@ -21,10 +21,11 @@ def load_material(folder: Path) -> Dict:
 
 
 def make(ws: Workspace, llm, plan: Dict, material_dir: Path, out: Path, voice: str = "", given: Optional[Dict] = None,
-         step: Callable = lambda name, files=(): None) -> Dict:
+         step: Callable = lambda name, files=(): None, clips: Optional[Callable] = None) -> Dict:
     """out 폴더에 project/(화면) 와 direction.json 을 만든다. given = 이미 있는 제출(다시 묻지 않고 같은 연출로 만들 때).
 
-    step(단계, 만들어질 파일들) 은 웹사이트에 어디까지 했는지 알릴 때 쓴다."""
+    step(단계, 만들어질 파일들) 은 웹사이트에 어디까지 했는지 알릴 때 쓴다.
+    clips(장면들) 은 녹화를 찾아 material.json 에 적는다(w11_clips.find). 카드와 말의 시각이 정해진 뒤에 부른다: 카드에 가려질 镜头 를 피하고 필요한 초를 알기 위해서다."""
     material, shots = load_material(material_dir), plan["shots"]
     rows = film_voice.script(shots)
     step("voice", [config.FILM_VOICE_DIR / (voice or config.FILM_VOICE) / (r["id"] + ".wav") for r in rows])
@@ -44,6 +45,9 @@ def make(ws: Workspace, llm, plan: Dict, material_dir: Path, out: Path, voice: s
     if given is not None:  # 원본을 남기면 화면 규칙을 고쳐도 돈을 다시 쓰지 않는다(main.py film --submission)
         (out / "submission.json").write_text(json.dumps(given, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "direction.json").write_text(json.dumps(direction, ensure_ascii=False, indent=1), encoding="utf-8")
+    if clips is not None and "clips" not in material:
+        clips(film_page.timeline(shots, direction, rows)[0])
+        material = load_material(material_dir)
     made = film_page.build(plan, material, material_dir / "img", direction, rows, out / "project")
     (out / "film.json").write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
     ws.log("film", "page", "%.0f초, 컷 %d개, 효과음 %d개" % (made["length"], len(made["cuts"]), len(made["sounds"])))

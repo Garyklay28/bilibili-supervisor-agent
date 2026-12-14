@@ -39,7 +39,8 @@ CACHE_READ_X = {"claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}  # 캐시 �
 # 에이전트별 생각의 깊이(output_config.effort). 여기 없으면 모델 기본값(Sonnet 5.5 는 high).
 # 2026-12-03: 비용의 절반이 작성 담당의 출력이라 낮췄다. 품질 변화는 실제 실행으로 확인해야 한다.
 EFFORT = {"supervisor": "low", "collector": "low", "normalizer": "low", "analyst": "medium", "plan_writer": "medium", "plan_evaluator": "medium", "storyboard": "medium", "researcher": "medium", "editorial": "low",
-          "material_scout": "low", "material_picker": "medium", "film_director": "medium"}
+          "material_scout": "low", "material_picker": "medium", "film_director": "medium",
+          "clip_viewer": "low"}  # clip_scout·clip_judge 를 낮추면 가장 좋은 녹화를 놓치고 다른 결말을 맞다고 한다(2026-12-14 실측)
 # 덮어쓰기: BILI_EFFORT="plan_writer=high,analyst=low"
 EFFORT.update(dict(kv.strip().split("=", 1) for kv in os.getenv("BILI_EFFORT", "").split(",") if "=" in kv))
 
@@ -148,6 +149,14 @@ GAME_WIKI = {
     "league_of_legends": ("https://wiki.leagueoflegends.com/en-us/", "en"),
     "valorant": ("https://wiki.playvalorant.com/en-us/", "en"),
 }
+
+# ── 11 录像 (자동成片: 자유 이용 녹화에서 镜头 마다 몇 초씩 찾기) ──
+CLIPS = os.getenv("BILI_CLIPS", "1") == "1"                  # 0 이면 그림만으로 만든다
+CLIP_QUERIES = int(os.getenv("BILI_CLIP_QUERIES", "5"))      # 검색 횟수(무료)
+CLIP_LOOK = int(os.getenv("BILI_CLIP_LOOK", "5"))            # 제목이 그럴듯해서 내용까지 훑어보는 녹화 수
+CLIP_VIDEOS = int(os.getenv("BILI_CLIP_VIDEOS", "3"))        # 그중 실제로 쓰는 녹화 수
+CLIP_SHARE = float(os.getenv("BILI_CLIP_SHARE", "0.75"))     # 녹화를 쓰는 镜头 의 목표 비율(사용자 요구: 65–70% 아래로 내려가지 않게). 맞는 화면이 없으면 모자랄 수 있다
+CLIP_MB = float(os.getenv("BILI_CLIP_MB", "250"))            # 한 편에 남기는 조각 파일의 한도
 
 # ── 10 剪辑 (自动成片 2단계: 分镜 + 그림 → 움직이는 화면) ────
 FILM_ASSETS = Path(os.getenv("BILI_FILM_ASSETS", "").strip() or ROOT_DIR / "outputs" / "film_assets")  # 목소리 기준 음성·효과음·음악(저장소에 올리지 않는다)

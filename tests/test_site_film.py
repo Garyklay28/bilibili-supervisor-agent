@@ -7,7 +7,7 @@ import time
 import pytest
 
 from bili_agent import config, film_maker, site_film as sf
-from bili_agent.agents.workers import w9_material
+from bili_agent.agents.workers import w9_material, w11_clips
 from bili_agent.tools import film_proc
 
 JOB, FILM, USER = ("%s1111111-1111-4111-8111-111111111111" % c for c in "abc")
@@ -49,7 +49,7 @@ def room(monkeypatch, tmp_path):
                                                           "images": [{"id": "I01", "page_url": "https://gta.wiki/w/House", "page_title": "House"}]}))
         return {}
 
-    def make(ws, llm, plan, material_dir, out, voice, given, step):
+    def make(ws, llm, plan, material_dir, out, voice, given, step, clips):
         log.append(("make", voice, given))
         step("voice", [material_dir / "material.json", out / "none.wav"])
         out.mkdir(parents=True)
@@ -96,6 +96,34 @@ def test_another_voice_reuses_pictures_and_direction(room):
     third = FILM.replace("b1", "e1", 1)
     sf.run_film(FakeDB(), job("f-cool", third, {"shots": PLAN["shots"][:1]}), lambda: None)  # 分镜 이 달라지면 다시 찾는다
     assert room[-2:] == ["find", ("make", "f-cool", None)]
+
+
+def test_recordings_are_looked_for_once_and_credited(room, monkeypatch):
+    tries = []
+    clip = {"id": "V01", "shot": 2, "title": "All endings", "channel": "Player", "url": "https://www.youtube.com/watch?v=x"}
+
+    def find(ws, llm, plan, game, folder, scenes):
+        tries.append(1)
+        if len(tries) > 1:  # 첫 번째는 사이트가 막혀 적지 못한 것
+            m = json.loads((folder / "material.json").read_text())
+            (folder / "material.json").write_text(json.dumps(dict(m, clips=[clip])))
+
+    made = film_maker.make
+    monkeypatch.setattr(w11_clips, "find", find)
+
+    def make(ws, llm, plan, folder, *rest):
+        if "clips" not in json.loads((folder / "material.json").read_text()):  # film_maker.make 가 하는 일
+            rest[-1]([])
+        return dict(made(ws, llm, plan, folder, *rest), cuts=[{"site": "YouTube @Player CC BY", "clip": clip}, {"site": "gta.wiki"}])
+    monkeypatch.setattr(film_maker, "make", make)
+    db = FakeDB()
+    for k in "def":
+        assert sf.run_film(db, job(film=FILM.replace("b1", k + "1", 1)), lambda: None) == "done"
+    assert len(tries) == 2
+    r = db.last("finish_film")["p_result"]
+    assert r["missing"] == []  # 2번은 그림이 없지만 녹화가 있다
+    assert r["sources"][0] == {"url": clip["url"], "title": "录像：All endings（Player）"}
+    assert "画面来源：gta.wiki（" in r["credits_zh"] and "Player《All endings》 https://www.youtube.com/watch?v=x" in r["credits_zh"]
 
 
 def test_failures_are_reported_so_the_site_refunds(room, monkeypatch):

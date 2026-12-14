@@ -5,7 +5,7 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; 
 #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; color: var(--ink); font-family: "PF", sans-serif; }
 #gl, #em { position: absolute; inset: 0; width: 1920px; height: 1080px; }
 #em { z-index: 2; }
-#shade { position: absolute; inset: 0; z-index: 3; background: radial-gradient(ellipse 42% 20% at 50% 88%, rgba(0,0,0,.62), rgba(0,0,0,.38) 55%, transparent), linear-gradient(180deg, rgba(0,0,0,.4), transparent 9%); }
+#shade { position: absolute; inset: 0; z-index: 3; background: linear-gradient(0deg, rgba(0,0,0,.62), rgba(0,0,0,.4) 14%, transparent 32%), linear-gradient(180deg, rgba(0,0,0,.4), transparent 9%); }
 #scan { position: absolute; inset: 0; z-index: 8; opacity: .45; background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 2px, transparent 2px 4px); }
 #blk { position: absolute; inset: 0; z-index: 12; background: #000; opacity: 0; }
 .clip { position: absolute; inset: 0; z-index: 4; }
@@ -33,6 +33,8 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; 
 /* 카드: 아래 210px 은 자막 자리 */
 .veil { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(3,8,13,.78), rgba(3,8,13,.5) 80%); }
 .cover .veil { background: rgba(3,8,13,.8); }
+.live .veil, .live.cover .veil { background: rgba(3,8,13,.5); }
+.live .box h2, .live .under, .live .huge, .live .figure { text-shadow: 0 2px 6px #000, 0 0 30px rgba(3,8,13,.95), 0 0 60px rgba(3,8,13,.8); }
 .box { position: absolute; left: 130px; right: 130px; top: 96px; bottom: 210px; display: flex; flex-direction: column; justify-content: center; gap: 54px; }
 .box h2 { text-align: center; font-weight: 400; line-height: 1.2; color: #fff; text-shadow: 0 3px 16px #000; }
 .row { display: flex; justify-content: center; align-items: stretch; gap: 48px; }
@@ -61,7 +63,7 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; 
 .tl .nd.bad { border-color: var(--red); } .tl .nd.hot { background: var(--glow); }
 .tl .nl { position: absolute; top: 262px; text-align: center; line-height: 1.3; color: #fff; } .tl .nl small { display: block; font-size: 44px; color: rgba(242,237,230,.82); }
 .tl .ns { position: absolute; top: 48px; text-align: center; } .tl .ns span { display: inline-block; padding: 4px 26px; font-size: 52px; line-height: 1.4; border-radius: 10px; background: var(--glow); color: var(--deep); } .tl .ns.bad span { background: var(--red); color: #fff; }
-.flow { display: flex; justify-content: center; align-items: center; gap: 26px; } .flow .pane { flex: 1 1 0; min-width: 0; min-height: 250px; padding: 30px 26px; } .flow svg { flex: none; width: 90px; height: 90px; }
+.flow { display: flex; justify-content: center; align-items: stretch; gap: 26px; } .flow .pane { flex: 1 1 0; min-width: 0; min-height: 250px; padding: 66px 26px 34px; } .flow svg { flex: none; align-self: center; width: 90px; height: 90px; }
 .warns { display: flex; justify-content: center; gap: 40px; } .warns .pane { min-height: 0; flex-direction: row; gap: 24px; padding: 22px 40px; } .warns svg { width: 64px; height: 64px; }
 .keys { display: flex; justify-content: center; gap: 90px; } .key { width: 420px; padding: 40px 0 34px; text-align: center; border-radius: 24px; border: 3px solid rgba(143,220,255,.55); background: rgba(4,17,27,.9); } .key svg { width: 230px; height: 230px; } .key p { margin-top: 16px; font-size: 58px; line-height: 1.2; color: #fff; }
 .goal { padding: 0 80px; } .goal .lab { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; font-size: 120px; line-height: 1.1; text-shadow: 0 4px 18px #000; } .goal .lab small { margin-right: 20px; font-family: "PF", sans-serif; font-size: 46px; font-weight: 400; color: var(--glow); }

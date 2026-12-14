@@ -15,7 +15,9 @@ from .. import config
 from . import film_proc
 
 PAUSE, STOP = "，：、；", "。！？"
-SHORT, LONG = 9, 26  # 한 번에 읽는 말이 이보다 짧으면 다음 문장과 붙이고, 길면 쉼표에서 나눈다(너무 짧거나 길면 속도가 흔들린다)
+SHORT, LONG = 9, 34  # 한 번에 읽는 말은 LONG 까지 붙이고, 넘으면 나누되 SHORT 보다 짧은 조각은 만들지 않는다(짧은 조각은 다른 사람 목소리처럼 들린다)
+HALF = {",": "，", ":": "：", ";": "；", "?": "？", "!": "！"}
+READING = "v2"  # 읽는 방식이 바뀌면 올린다. 예전 방식으로 만든 파일을 다시 쓰지 않게 한다
 DIGITS = "零一二三四五六七八九"
 UNITS = [(10 ** 8, "亿"), (10 ** 4, "万")]
 
@@ -77,45 +79,40 @@ def weight(text: str) -> float:
     return len(re.findall(r"[一-鿿]", text)) + 1.6 * len(re.findall(r"[A-Za-z]+", text)) + 0.3
 
 
+def full(line: str) -> str:
+    """영어식 문장 부호를 중국어 부호로(글자 수는 그대로). 숫자 안의 것(1,000 / 3:30)과 영어 제목 안의 물음표는 둔다."""
+    return re.sub(r"(?<!\d)[,:]|[,:](?!\d)|;|(?<![A-Za-z])[?!]|[?!](?=\s*$)", lambda m: HALF[m[0]], line)
+
+
 def clauses(line: str) -> List[Dict]:
     """대사 → 조각 [{show, at, end}] (at = 대사 안의 위치, end = 읽을 때의 끝 부호). '怎么取：' 처럼 쌍점으로 끝나면 한 문장으로 읽는다."""
-    out = []
+    out, line = [], full(line)
     for m in re.finditer(r"[^%s%s]+" % (PAUSE, STOP), line):
         show, tail = m[0].strip(), line[m.end():m.end() + 1]
         if show.strip("《》“”「」 "):
             end = tail if tail and tail in STOP else ("？" if re.search("怎么|什么|为何|哪|吗|干嘛", show) else "。") if tail == "：" else "，"
-            out.append({"show": show, "at": m.start() + m[0].index(show), "end": end})
+            nth = tail == "、" and re.fullmatch("[一二三四五六七八九十]{1,2}", show) and (not out or out[-1]["end"] in STOP)  # '四、' 만 읽으면 너무 짧다 → '第四'
+            out.append({"show": show, "at": m.start() + m[0].index(show), "end": end, "say": ("第" if nth else "") + speak(show)})
     return out
 
 
 def _len(part: List[Dict]) -> float:
-    return sum(weight(speak(c["show"])) for c in part)
+    return sum(weight(c["say"]) for c in part)
 
 
 def _halves(part: List[Dict]) -> List[List[Dict]]:
-    """너무 긴 말은 양쪽 길이가 가장 비슷한 쉼표에서 나눈다."""
-    if _len(part) <= LONG or len(part) < 2:
+    """너무 긴 말은 문장 끝이나 쉼표에서 나눈다. 양쪽 길이가 비슷한 곳을 고르고, 짧은 조각이 남으면 나누지 않는다."""
+    ways = [k for k in range(1, len(part)) if min(_len(part[:k]), _len(part[k:])) >= SHORT]
+    if _len(part) <= LONG or not ways:
         return [part]
-    k = min(range(1, len(part)), key=lambda i: abs(_len(part[:i]) - _len(part[i:])))
+    k = min(ways, key=lambda i: abs(_len(part[:i]) - _len(part[i:])) - (14 if part[i - 1]["end"] in STOP else 0))
     return _halves(part[:k]) + _halves(part[k:])
 
 
 def sentences(line: str) -> List[List[Dict]]:
-    """한 번에 읽는 말로 묶는다."""
-    whole, now = [], []
-    for c in clauses(line):
-        now.append(c)
-        if c["end"] in STOP:
-            whole.append(now)
-            now = []
-    whole += [now] if now else []
-    out: List[List[Dict]] = []
-    for part in whole:
-        if out and min(_len(out[-1]), _len(part)) < SHORT and _len(out[-1]) + _len(part) <= LONG:
-            out[-1] = out[-1] + part
-        else:
-            out.append(part)
-    return [p for part in out for p in _halves(part)]
+    """한 번에 읽는 말로 묶는다. 한 镜头 의 말은 되도록 이어서 읽는다."""
+    part = clauses(line)
+    return _halves(part) if part else []
 
 
 def script(shots: List[Dict]) -> List[Dict]:
@@ -123,8 +120,8 @@ def script(shots: List[Dict]) -> List[Dict]:
     rows = []
     for s in shots:
         for part in sentences(s["line_zh"]):
-            say = re.sub("，$", "。", "".join(speak(c["show"]) + c["end"] for c in part))
-            rows.append({"shot": s["no"], "say": say, "parts": part, "id": hashlib.sha1(say.encode()).hexdigest()[:12]})
+            say = re.sub("，$", "。", "".join(c["say"] + c["end"] for c in part))
+            rows.append({"shot": s["no"], "say": say, "parts": part, "id": hashlib.sha1((READING + say).encode()).hexdigest()[:12]})
     return rows
 
 
@@ -170,5 +167,5 @@ def measure(rows: List[Dict], folder: Path) -> List[Dict]:
     for r in rows:
         f = folder / (r["id"] + ".wav")
         r["file"], r["length"] = str(f), duration(f)
-        r["times"] = split_times([weight(speak(c["show"])) for c in r["parts"]], r["length"], silences(f))
+        r["times"] = split_times([weight(c["say"]) for c in r["parts"]], r["length"], silences(f))
     return rows

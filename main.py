@@ -15,6 +15,7 @@
   python main.py wiki --alternative genshin_impact c011 c015   # 두 做法 을 '둘 중 하나' 로 표시
   python main.py material outputs/site/x.json --scan-only # 分镜 의 근거 페이지에서 게임 화면만 모으기 (무료)
   python main.py material outputs/site/x.json             # + 더 찾고 镜头 마다 고르기 (Claude 비용 발생)
+  python main.py film outputs/site/x.json outputs/material/x --clips   # 자유 이용 녹화도 찾아 섞는다 (Claude 비용 + 내려받기)
   python main.py film outputs/site/x.json outputs/material/x --plain   # 분镜 + 그림 → 배음·동작이 든 영상, 기본 연출 (무료)
   python main.py film outputs/site/x.json outputs/material/x           # 연출은 Claude 가 정한다 (비용 발생)
 """
@@ -209,6 +210,7 @@ def cmd_film(argv) -> int:
     ap.add_argument("--plain", action="store_true", help="기본 연출로 만든다 (LLM 없음, 무료)")
     ap.add_argument("--submission", help="이미 받은 연출 제출 JSON 으로 다시 만든다 (무료)")
     ap.add_argument("--voice", default=config.FILM_VOICE)
+    ap.add_argument("--clips", action="store_true", help="자유 이용(CC BY) 녹화를 찾아 그림 사이에 끼운다 (Claude 비용 + 내려받기). 이미 찾은 폴더면 그대로 쓴다")
     ap.add_argument("--no-render", action="store_true", help="화면만 만들고 영상으로 굽지 않는다")
     a = ap.parse_args(argv)
     data = json.loads(Path(a.report).read_text(encoding="utf-8"))
@@ -217,10 +219,12 @@ def cmd_film(argv) -> int:
         print("这份策划案还没有分镜。", file=sys.stderr)
         return 1
     from bili_agent import film_maker
+    from bili_agent.agents.workers import w11_clips
     ws = Workspace(BiliTask(intent="game_deep_dive", game=plan["game"]), BiliSupervisor().alias)
     out = config.FILM_DIR / ("%s_%s" % (plan.get("plan_id") or Path(a.report).stem, ws.run_id))
     given = json.loads(Path(a.submission).read_text(encoding="utf-8")) if a.submission else None
-    made = film_maker.make(ws, None if a.plain or given else LLM(), plan, Path(a.material), out, a.voice, given)
+    made = film_maker.make(ws, None if a.plain or given else LLM(), plan, Path(a.material), out, a.voice, given,
+                           clips=(lambda scenes: w11_clips.find(ws, LLM(), plan, ws.requested_game, Path(a.material), scenes)) if a.clips else None)
     for row in ws.trace:
         print("%6.1fs %-16s %-12s %s" % (row["t"], row["agent"], row["event"], row["detail"]))
     u = usage_with_cost(ws)
