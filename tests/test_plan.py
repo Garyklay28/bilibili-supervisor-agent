@@ -13,8 +13,8 @@ from bili_agent.tools.alias_store import AliasStore
 from .test_pipeline import KEYWORDS, VIDEOS, no_net  # noqa: F401 (fixture)
 
 
-def _shot(no, a, b, visual, line, source="自录", **kw):
-    return dict({"no": no, "start_sec": a, "end_sec": b, "visual_zh": visual, "framing_zh": "游戏全屏录制", "line_zh": line,
+def _shot(no, a, b, visual, line, source="游戏画面", **kw):
+    return dict({"no": no, "start_sec": a, "end_sec": b, "visual_zh": visual, "framing_zh": "全屏，看中间的角色", "line_zh": line,
                  "screen_text_zh": "", "audio_zh": "轻快鼓点", "source": source, "fact_ids": []}, **kw)
 
 
@@ -49,7 +49,7 @@ GOOD_PLAN = {
               _shot(8, 48, 54, "主角对镜头挥手", "你卡在第几层？弹幕告诉我，我下期挑一个人来帮忙打"),
               _shot(9, 54, 57, "三连图标动画", "一键三连支持一下我吧", source="图示"), _shot(10, 57, 60, "下期角色剪影", "下期讲零命到底怎么打", source="官方素材")],
     "interaction_points": [{"kind": "口播提问", "line_zh": "你卡在第几层？弹幕告诉我"}],
-    "assets_needed": [{"asset_zh": "满星挑战实录", "source": "自录", "how_to_get_zh": "自己账号录制一遍"},
+    "assets_needed": [{"asset_zh": "满星结算画面", "source": "游戏画面", "how_to_get_zh": "游戏 wiki 的深境螺旋页面"},
                       {"asset_zh": "角色剪影", "source": "官方素材", "how_to_get_zh": "官方素材站下载"}],
     "ai_use": {"voice": False, "visuals": False, "disclosure_zh": ""},
 }

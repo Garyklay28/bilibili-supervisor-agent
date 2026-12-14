@@ -193,7 +193,7 @@ def test_rank_prefers_matching_words_and_the_page_the_shot_cites():
 
 # ── 두 담당 + 전체 ────────────────────────────────────────
 PLAN = {"plan_id": "p1", "titles": ["应急金"], "facts": [{"id": "F1", "claim_zh": "a", "url": BASE, "quote": "the envelope"}, {"id": "F2", "claim_zh": "b"}],
-        "shots": [{"no": 1, "start_sec": 0, "end_sec": 6, "source": "自录", "visual_zh": "信封", "line_zh": "应急金", "screen_text_zh": "", "fact_ids": ["F1"]},
+        "shots": [{"no": 1, "start_sec": 0, "end_sec": 6, "source": "游戏画面", "visual_zh": "信封", "line_zh": "应急金", "screen_text_zh": "", "fact_ids": ["F1"]},
                   {"no": 2, "start_sec": 6, "end_sec": 9, "source": "图示", "visual_zh": "时间线", "line_zh": "第三章", "screen_text_zh": "", "fact_ids": ["F2"]}]}
 WIKI = "https://wiki.example/House"
 NEEDS = [{"shot": 1, "want_zh": "信封特写", "keywords_en": ["Rainy Day Fund", "cashbox"]}, {"shot": 2, "want_zh": "房子", "keywords_en": ["house"]}]

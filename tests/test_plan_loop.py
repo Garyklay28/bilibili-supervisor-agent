@@ -565,3 +565,34 @@ def test_wavering_plan_is_rejected_unless_the_topic_is_a_debate():
     assert "H17" not in {x["code"] for x in ps.check(waver, EVIDENCE, settled=False)["errors"]}
     shot = bad(lambda p: p["shots"][2].update(line_zh="有玩家说能拿两次"))
     assert "H17" in {x["code"] for x in ps.check_shots(shot)["errors"]} and "H17" not in {x["code"] for x in ps.check_shots(shot, False)["errors"]}
+
+
+# ── H18: 아무도 녹화하지 않는다 (2026-12-14 사용자가 직접 녹화 편집 방식을 없앰) ──
+@pytest.mark.parametrize("fn", [
+    lambda p: p["shots"][1].update(source="自录"),
+    lambda p: p["shots"][1].update(visual_zh="主播自录：第二章小地图上的红区"),
+    lambda p: p["shots"][1].update(visual_zh="UP主录屏：诺艾尔挥剑"),
+    lambda p: p["shots"][1].update(framing_zh="录屏时把小地图放大"),
+    lambda p: p["shots"][1].update(line_zh="这一段我录给你看"),
+    lambda p: p["assets_needed"][0].update(how_to_get_zh="用自己的账号录制，使用 OBS"),
+    lambda p: p["assets_needed"][0].update(source="自录"),
+])
+def test_storyboard_never_asks_anyone_to_record(fn):
+    assert "H18" in {e["code"] for e in ps.check_shots(bad(fn))["errors"]}
+
+
+@pytest.mark.parametrize("fn", [
+    lambda p: p["script_sections"][2].update(points_zh="我录了三遍给你看，四星队能打满星。"),
+    lambda p: p["hooks"][0].update(line_zh="原神大剑挥一下就僵直？我拿实机录屏来对照。"),
+    lambda p: p["copyright_checklist"].append("不引用他人画面，全部自己录制"),
+    lambda p: p["hooks"][0].update(line_zh="这个位置我亲自实测过，真的能拿到。"),
+])
+def test_plan_never_claims_own_recording(fn):
+    assert "H18" in codes(bad(fn), pb=PB)
+
+
+@pytest.mark.parametrize("text", ["登录界面弹出", "我登录之后第一件事", "我打破了记录", "新纪录诞生的结算画面", "图鉴里收录的角色", "墙上的录音机", "主播台上的奖杯"])
+def test_ordinary_words_are_not_recording(text):
+    assert "H18" not in {e["code"] for e in ps.check_shots(bad(lambda p: p["shots"][1].update(visual_zh=text, line_zh="全程一共只用了四十秒钟")))["errors"]}
+    assert "H18" not in codes(bad(lambda p: p["hooks"][0].update(line_zh=text)), pb=PB)
+

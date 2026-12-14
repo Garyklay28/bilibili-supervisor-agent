@@ -158,7 +158,7 @@ def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
                                          str(s.get("points_zh", "")).replace("\n", " ")))
     cell = lambda x: str("" if x is None else x).replace("|", "/").replace("\n", " ")  # noqa: E731
     if plan.get("shots"):
-        L += ["", "## 分镜表", "| 镜头 | 时间 | 画面 | 景别/录屏位置 | 台词 | 屏幕文字 | 音效/BGM | 素材 | 事实 |", "|---|---|---|---|---|---|---|---|---|"]
+        L += ["", "## 分镜表", "| 镜头 | 时间 | 画面 | 景别/重点位置 | 台词 | 屏幕文字 | 音效/BGM | 素材 | 事实 |", "|---|---|---|---|---|---|---|---|---|"]
         for s in plan["shots"]:
             L.append("| %s | %s–%ss | %s | %s | %s | %s | %s | %s | %s |" % tuple(cell(x) for x in (
                 s.get("no"), s.get("start_sec"), s.get("end_sec"), s.get("visual_zh"), s.get("framing_zh"), s.get("line_zh"),

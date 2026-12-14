@@ -12,8 +12,8 @@ from bili_agent.tools import film_proc
 
 JOB, FILM, USER = ("%s1111111-1111-4111-8111-111111111111" % c for c in "abc")
 PLAN = {"shots": [
-    {"no": 1, "source": "自录", "line_zh": "火灾之后，存的钱都没了。", "screen_text_zh": "只剩 $5,000，别慌"},
-    {"no": 2, "source": "自录", "line_zh": "回去取。", "screen_text_zh": ""}]}
+    {"no": 1, "source": "游戏画面", "line_zh": "火灾之后，存的钱都没了。", "screen_text_zh": "只剩 $5,000，别慌"},
+    {"no": 2, "source": "游戏画面", "line_zh": "回去取。", "screen_text_zh": ""}]}
 
 
 class FakeDB:

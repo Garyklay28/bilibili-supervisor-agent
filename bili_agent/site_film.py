@@ -162,7 +162,7 @@ def produce(ws: Workspace, llm, job: Dict, beat: FilmBeat) -> Dict:
 def _missing(plan: Dict, material: Dict) -> List[int]:
     """실제 화면이 필요한데 그림을 못 찾아 카드로 채운 镜头."""
     have = {s["no"] for s in material["shots"] if s["picks"]}
-    return [s["no"] for s in plan["shots"] if s.get("source") == "自录" and s["no"] not in have]
+    return [s["no"] for s in plan["shots"] if s.get("source") != "图示" and s["no"] not in have]
 
 
 def _upload(db: SiteDB, path: str, file: Path, kind: str) -> None:

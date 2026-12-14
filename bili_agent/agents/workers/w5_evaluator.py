@@ -55,7 +55,7 @@ SUBMIT = submit({
 # (항목, 합격 값, 문제 코드, 문제, 고치는 법, 창작자가 방향을 정했을 때 고치는 법)
 KEEP = "保留创作者定的方向，"
 TOPIC_RULES = (("audience_is_players", True, "topic", "面向的不是游戏玩家/观众（像在教 UP 主做视频）", "换成讲游戏本身、玩家看完有收获或有乐趣的方向", KEEP + "改成讲给玩家听"),
-               ("needs_offline_shoot", False, "topic", "需要线下实拍", "换成游戏录屏、官方素材、图示就能完成的方向", KEEP + "改成用游戏录屏、官方素材、图示就能完成的做法"),
+               ("needs_offline_shoot", False, "topic", "需要线下实拍", "换成用网上找得到的游戏画面、官方素材、图示就能完成的方向", KEEP + "改成用网上找得到的游戏画面、官方素材、图示就能完成的做法"),
                ("expired", False, "expired", "内容已经过时", "换成今天发布仍然有用的内容", KEEP + "把已经过去的时间点换成现在还成立的内容"))
 DIRECTION_RULE = ("follows_direction", True, "direction", "没有按创作者定的方向写", "", "回到创作者的原话，标题、开头、正文都直接回答它；资料里没有的就不写，不要换题")
 

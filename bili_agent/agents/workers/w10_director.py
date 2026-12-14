@@ -42,7 +42,7 @@ FOLLOW = ["点赞", "投币", "收藏", "关注"]
 TITLE, LABEL, NOTE, STAMP, SUB = 16, 8, 6, 6, 16
 MAX_ALARM = 2   # 경보는 자주 쓰면 뜻이 없어진다
 NO_TITLE = ("大字", "按键", "二选一", "求关注")  # 제목 없이도 무슨 말인지 아는 카드
-MAX_COVER = 3   # 自录 镜头 가운데 그림을 거의 가리는 카드를 쓸 수 있는 수
+MAX_COVER = 3   # 게임 화면 镜头(图示 가 아닌 것) 가운데 그림을 거의 가리는 카드를 쓸 수 있는 수
 SEND_BACK = 2
 
 _ITEM = {"type": "object", "required": ["text", "from"], "properties": {

@@ -240,7 +240,7 @@ PLAN_PROPS = {
         "source_ref": {"type": "string"}}, "required": ["id", "claim_zh", "source_kind", "source_ref"]}},
     "shots": {"type": "array", "items": {"type": "object", "properties": {
         "no": {"type": "integer"}, "start_sec": {"type": "number"}, "end_sec": {"type": "number"},
-        "visual_zh": {"type": "string", "description": "谁在做什么"}, "framing_zh": {"type": "string", "description": "景别或录屏位置"},
+        "visual_zh": {"type": "string", "description": "画面里看得到什么，一张截图就能看懂"}, "framing_zh": {"type": "string", "description": "重点看画面的哪里"},
         "line_zh": {"type": "string", "description": "台词原文"}, "screen_text_zh": {"type": "string"}, "audio_zh": {"type": "string", "description": "音效/BGM"},
         "source": {"type": "string", "enum": plan_standards.SOURCES}, "license_zh": {"type": "string"}, "fact_ids": STR_LIST},
         "required": ["no", "start_sec", "end_sec", "visual_zh", "framing_zh", "source"]}},

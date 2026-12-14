@@ -46,9 +46,9 @@ def test_clause_times_snap_to_real_pauses():
 
 # ── 연출 검사 ─────────────────────────────────────────────
 
-SHOTS = [{"no": 1, "source": "自录", "line_zh": "钱都没了，就剩这 $5,000。", "screen_text_zh": "只剩 $5,000", "visual_zh": "信封", "start_sec": 0, "end_sec": 4},
+SHOTS = [{"no": 1, "source": "游戏画面", "line_zh": "钱都没了，就剩这 $5,000。", "screen_text_zh": "只剩 $5,000", "visual_zh": "信封", "start_sec": 0, "end_sec": 4},
          {"no": 2, "source": "图示", "line_zh": "终章会清空随身现金、活期余额和地板下存款。", "screen_text_zh": "终章：全清空", "visual_zh": "三张卡片", "start_sec": 4, "end_sec": 10},
-         {"no": 3, "source": "自录", "line_zh": "你是第二章就取了，还是等第三章？评论区说说。", "screen_text_zh": "", "visual_zh": "", "start_sec": 10, "end_sec": 15}]
+         {"no": 3, "source": "游戏画面", "line_zh": "你是第二章就取了，还是等第三章？评论区说说。", "screen_text_zh": "", "visual_zh": "", "start_sec": 10, "end_sec": 15}]
 IMAGES = {"I01": {"id": "I01", "file": "I01.jpg", "w": 2048, "h": 1152, "page_url": "https://www.guide.example/a"}, "I02": {"id": "I02", "file": "I02.jpg", "w": 2048, "h": 1152, "page_url": "https://wiki.example/b"}}
 
 
@@ -136,7 +136,7 @@ def test_cards_stay_long_enough_and_items_follow_the_voice(tmp_path):
 
 
 def test_a_card_without_a_cue_waits_for_its_words(tmp_path):
-    line = {"no": 1, "source": "自录", "line_zh": "先说第一个：第一章里你拿不到这个信封，游戏不给选项，回去之后才能取，别着急慢慢来就好了。", "screen_text_zh": "", "visual_zh": "", "start_sec": 0, "end_sec": 9}
+    line = {"no": 1, "source": "游戏画面", "line_zh": "先说第一个：第一章里你拿不到这个信封，游戏不给选项，回去之后才能取，别着急慢慢来就好了。", "screen_text_zh": "", "visual_zh": "", "start_sec": 0, "end_sec": 9}
     card = {"type": "大字", "title": "第一章拿不到信封", "items": []}
     d = [dict(shot(1, [{"image": "I01", "from": "", "label": "", "focus": None}], card))]
     s = fp.timeline([line], d, voiced(tmp_path, [line]))[0][0]
