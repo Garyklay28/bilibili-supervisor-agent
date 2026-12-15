@@ -127,7 +127,8 @@ def _plan_html(plan: Dict, v: Dict, round_: int, can_rewrite: bool, cost: Any) -
                              for r in plan.get("reference_videos") or []),
         "<h3>事实和出处</h3>" + li("%s（%s）" % (x.get("claim_zh"), plan_rules.fact_source(x)) for x in plan.get("facts") or []),
         "<h3>标题候选</h3>" + li(plan.get("titles") or []),
-        "<h3>缩略图</h3><p>%s｜%s｜%s</p>" % (_esc(tb.get("aspect_ratio")), _esc(tb.get("text_zh")), _esc(tb.get("style_zh"))),
+        "<h3>缩略图</h3><p>%s｜%s｜%s</p>" % (_esc(tb.get("aspect_ratio")), _esc(tb.get("text_zh")), _esc(tb.get("style_zh"))) +
+        ("<p>生图提示词：%s</p>" % _esc(tb["image_prompt_zh"]) if tb.get("image_prompt_zh") else ""),
         "<h3>版权检查清单</h3>" + li(plan.get("copyright_checklist") or []),
         "<p>这里只审内容。批准以后程序会按这份内容写分镜（会产生少量 API 费用），分镜在结果文件里看，不再另发表单。</p>"]
     scores = (v.get("reviewer") or {}).get("scores") or []

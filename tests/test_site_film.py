@@ -49,14 +49,14 @@ def room(monkeypatch, tmp_path):
                                                           "images": [{"id": "I01", "page_url": "https://gta.wiki/w/House", "page_title": "House"}]}))
         return {}
 
-    def make(ws, llm, plan, material_dir, out, voice, given, step, clips):
-        log.append(("make", voice, given))
+    def make(ws, llm, plan, material_dir, out, voice, given, step, clips, music="crypto"):
+        log.append(("make", voice, given) + ((music,) if music != "crypto" else ()))
         step("voice", [material_dir / "material.json", out / "none.wav"])
         out.mkdir(parents=True)
         (out / "project").mkdir()
         (out / "submission.json").write_text('{"shots": []}')
         (out / "direction.json").write_text(json.dumps([{"no": 1, "card": {"type": "数字", "title": "只剩"}, "pictures": [{"image": "I01"}]}, {"no": 2, "card": {"type": "无"}, "pictures": []}]))
-        return {"length": 6.0, "cuts": [{"site": "gta.wiki"}], "cards": ["数字", "无"], "shots": [{"no": 1, "start": 0, "end": 4}, {"no": 2, "start": 4, "end": 6}],
+        return {"length": 6.0, "music": music, "cuts": [{"site": "gta.wiki"}], "cards": ["数字", "无"], "shots": [{"no": 1, "start": 0, "end": 4}, {"no": 2, "start": 4, "end": 6}],
                 "lines": [[0.0, 2.0, "火灾之后"], [2.0, 4.0, "存的钱都没了"], [4.0, 6.0, "回去取"]]}
 
     def render(out):
@@ -70,8 +70,8 @@ def room(monkeypatch, tmp_path):
     return log
 
 
-def job(voice="m-young", film=FILM, plan=PLAN):
-    return {"run": 7, "film_id": film, "job_id": JOB, "user_id": USER, "game_id": "gta6", "voice": voice, "plan": plan}
+def job(voice="m-young", film=FILM, plan=PLAN, **more):
+    return dict({"run": 7, "film_id": film, "job_id": JOB, "user_id": USER, "game_id": "gta6", "voice": voice, "plan": plan}, **more)
 
 
 def test_a_film_is_uploaded_to_its_owners_folder(room):
@@ -111,10 +111,10 @@ def test_recordings_are_looked_for_once_and_credited(room, monkeypatch):
     made = film_maker.make
     monkeypatch.setattr(w11_clips, "find", find)
 
-    def make(ws, llm, plan, folder, *rest):
+    def make(ws, llm, plan, folder, *rest, **kw):
         if "clips" not in json.loads((folder / "material.json").read_text()):  # film_maker.make 가 하는 일
             rest[-1]([])
-        return dict(made(ws, llm, plan, folder, *rest), cuts=[{"site": "YouTube @Player CC BY", "clip": clip}, {"site": "gta.wiki"}])
+        return dict(made(ws, llm, plan, folder, *rest, **kw), cuts=[{"site": "YouTube @Player CC BY", "clip": clip}, {"site": "gta.wiki"}])
     monkeypatch.setattr(film_maker, "make", make)
     db = FakeDB()
     for k in "def":
@@ -195,3 +195,11 @@ def test_long_films_drop_to_720p(monkeypatch, tmp_path):
     assert sf.web_copy(f, 8, tmp_path / "web.mp4")["height"] == 1080 and sf.web_copy(f, 20, tmp_path / "web.mp4")["height"] == 720
     monkeypatch.setattr(config, "SITE_FILM_MB", 4)
     assert sf.web_copy(f, 8, tmp_path / "web.mp4")["file"] == f and len(seen) == 4
+
+
+def test_the_chosen_music_is_used_and_credited(room):
+    # 2026-12-15 사용자: 成片 전에 음악을 고른다. 예전 DB(음악 칸 없음)에서 온 일은 Crypto
+    db = FakeDB()
+    assert sf.run_film(db, job(music="heroic"), lambda: None) == "done"
+    assert room[-1] == ("make", "m-young", None, "heroic")
+    assert "“Heroic Age” Kevin MacLeod (incompetech.com)" in db.last("finish_film")["p_result"]["credits_zh"]

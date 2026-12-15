@@ -175,7 +175,7 @@ def plan_to_markdown(plan: Dict, validation: Optional[Dict] = None) -> str:
     L += ["", "## 标题候选"] + ["%d. %s" % (i + 1, t) for i, t in enumerate(plan.get("titles", []))]
     tb = plan.get("thumbnail_brief") or {}
     L += ["", "## 缩略图 brief", "- 比例：%s" % tb.get("aspect_ratio"), "- 文案：%s" % tb.get("text_zh"),
-          "- 风格：%s" % tb.get("style_zh"), "", "## 版权检查清单"]
+          "- 风格：%s" % tb.get("style_zh")] + (["- 生图提示词：%s" % tb["image_prompt_zh"]] if tb.get("image_prompt_zh") else []) + ["", "## 版权检查清单"]
     L += ["- [ ] %s" % c for c in plan.get("copyright_checklist", [])]
     L += ["", "## 数据来源"] + ["- %s（%s）" % (d.get("name"), d.get("origin")) for d in plan.get("data_sources", [])]
     if validation:

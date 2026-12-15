@@ -22,7 +22,7 @@ from .agents.loop import LLM, usage_with_cost
 from .agents.workers import w9_material, w11_clips
 from .contracts import BiliTask
 from .site_worker import POLL_S, Beat, SiteDB, finish
-from .tools import film_proc
+from .tools import film_page, film_proc
 from .tools.alias_store import AliasStore
 from .workspace import Workspace
 
@@ -97,11 +97,11 @@ def moves(made: Dict, direction: List[Dict], shots: List[Dict]) -> List[Dict]:
     return out
 
 
-def credits(sites: List[str], videos: List[Dict] = ()) -> str:
+def credits(sites: List[str], videos: List[Dict] = (), music: str = film_page.MUSIC_DEFAULT) -> str:
     """투고할 때 简介 에 붙일 글. 음악과 녹화는 CC BY 라 만든 사람·제목·주소·고친 점을 꼭 적어야 한다."""
     return "\n".join((["画面来源：" + "、".join(sites) + "（游戏画面版权归原权利方所有）"] if sites else []) +
                      (["录像来源（CC BY 3.0 https://creativecommons.org/licenses/by/3.0/，已剪辑、裁切、调亮，去掉原声）："] + ["· %s《%s》 %s" % (v["channel"], v["title"], v["url"]) for v in videos] if videos else []) +
-                     ["配音：AI 合成", "音乐：“Crypto” Kevin MacLeod (incompetech.com)，CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"])
+                     ["配音：AI 合成", "音乐：%s，CC BY 4.0 https://creativecommons.org/licenses/by/4.0/" % film_page.music_credit(music)])
 
 
 # ── 한 편 만들기 ────────────────────────────────────────
@@ -132,7 +132,8 @@ def produce(ws: Workspace, llm, job: Dict, beat: FilmBeat) -> Dict:
         raise NoPictures("镜头 에 쓸 그림이 하나도 없습니다")
     given = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else None
     # 녹화를 못 찾아도 그림만으로 만든다. 한 번 찾은 것은 목소리를 바꿀 때 다시 쓴다
-    made = film_maker.make(ws, llm, plan, material_dir, out, job["voice"], given, beat.step, lambda scenes: w11_clips.find(ws, llm, plan, ws.requested_game, material_dir, scenes))
+    made = film_maker.make(ws, llm, plan, material_dir, out, job["voice"], given, beat.step, lambda scenes: w11_clips.find(ws, llm, plan, ws.requested_game, material_dir, scenes),
+                           music=job.get("music") or film_page.MUSIC_DEFAULT)
     if given is None and (out / "submission.json").exists():
         shutil.copy(out / "submission.json", kept)
     beat.step("render")
@@ -156,7 +157,7 @@ def produce(ws: Workspace, llm, job: Dict, beat: FilmBeat) -> Dict:
     pages = list(dict.fromkeys([(v["url"], "录像：%s（%s）" % (v["title"], v["channel"])) for v in videos] + [(i["page_url"], i["page_title"]) for i in material["images"] if i["id"] in used]))
     result = {"path": base + "film.mp4", "poster": base + "poster.jpg", "length": round(film["length"], 1), "bytes": copy["file"].stat().st_size, "height": copy["height"],
               "cuts": len(made["cuts"]), "cards": sum(c != "无" for c in made["cards"]), "moves": moves(made, direction, plan["shots"]), "srt": srt(made["lines"]),
-              "credits_zh": credits(sites, videos), "sources": [{"url": u, "title": t} for u, t in pages], "missing": _missing(plan, material, {c["clip"]["shot"] for c in made["cuts"] if c.get("clip")})}
+              "credits_zh": credits(sites, videos, made["music"]), "sources": [{"url": u, "title": t} for u, t in pages], "missing": _missing(plan, material, {c["clip"]["shot"] for c in made["cuts"] if c.get("clip")})}
     (out / "web.mp4").unlink(missing_ok=True)
     shutil.rmtree(out / "project", ignore_errors=True)  # 그림과 배음은 따로 남아 있다
     return result
@@ -235,7 +236,8 @@ def sweep(db: SiteDB) -> int:
 
 def ready() -> List[str]:
     """영상을 만드는 데 필요한데 없는 것."""
-    need = {"배음 환경 %s" % config.FILM_TTS_PYTHON: config.FILM_TTS_PYTHON.exists(), "효과음·목소리 폴더 %s" % config.FILM_ASSETS: (config.FILM_ASSETS / "voices").is_dir()}
+    need = {"배음 환경 %s" % config.FILM_TTS_PYTHON: config.FILM_TTS_PYTHON.exists(), "효과음·목소리 폴더 %s" % config.FILM_ASSETS: (config.FILM_ASSETS / "voices").is_dir(),
+            "배경 음악 %s/music" % config.FILM_ASSETS: all((config.FILM_ASSETS / "music" / (m + ".mp3")).exists() for m in film_page.MUSIC)}
     need.update({name: shutil.which(name) is not None for name in ("npx", "ffmpeg", "ffprobe")})
     return [k for k, ok in need.items() if not ok]
 

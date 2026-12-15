@@ -30,7 +30,7 @@ GAP, LEAD, TAIL = 0.3, 0.2, 0.34      # 문장 사이, 镜头 시작에서 말�
 READ, CARD_MIN = 1.9, 3.5             # 마지막 항목이 나온 뒤 머무는 시간, 카드가 떠 있는 최소 시간
 LIGHT, LIGHT_READ, LIGHT_MIN = 12, 0.9, 1.9  # 글이 이만큼도 안 되는 카드는 금방 읽힌다: 다 읽을 때까지 말이 비지 않게 짧게 둔다
 CUT_MIN, CUT_MAX = 1.9, 5.8           # 그림 하나가 나오는 최소 시간, 이보다 길면 같은 그림을 다른 구도로 한 번 더 자른다
-WIDE, MUSIC_LEN = 1660, 203.6         # 카드 자리의 너비, 배경 음악의 길이
+WIDE = 1660                           # 카드 자리의 너비
 CLIP_W, FPS, OVER, SLOW = 1600, 30, 0.6, 0.7  # 녹화 프레임의 너비, 초당 프레임, 다음 장면으로 넘어가는 동안 더 쓰는 길이, 모자라면 이만큼까지 느리게
 SOUND_GAP, SOUND_EVERY = 5.0, 12.0    # 효과음 사이의 최소 간격, 평균 몇 초에 하나까지
 
@@ -518,11 +518,34 @@ def choose_sounds(events: List[Tuple[float, float, str]], length: float) -> List
 
 # ── 한 폴더로 묶기 ────────────────────────────────────────
 
+# 배경 음악. 2026-12-15 사용자: 成片 전에 창작자가 고른다. 모두 Kevin MacLeod (incompetech.com), CC BY 4.0 이라 영상과 简介 에 곡 이름을 적는다.
+# 파일은 FILM_ASSETS/music/<id>.mp3 (저장소에 올리지 않는다). 사이트 목록은 src/lib/films.ts 의 MUSIC, DB 는 007_film_music.sql 과 같다.
+# (곡 이름, 쓸 수 있는 길이 초, 소리 크기 LUFS). 크기가 다른 곡도 Crypto 를 0.24 로 틀 때와 같은 크기로 들리게 맞춘다
+MUSIC = {"crypto": ("Crypto", 203.6, -17.6), "volatile": ("Volatile Reaction", 164.9, -7.9), "heroic": ("Heroic Age", 97.0, -12.1),
+         "investigations": ("Investigations", 93.1, -18.7), "sneaky": ("Sneaky Snitch", 136.2, -17.5), "pixelland": ("Pixelland", 233.3, -17.4),
+         "wallpaper": ("Wallpaper", 219.6, -11.2), "darkest": ("Darkest Child", 238.2, -12.6)}
+MUSIC_DEFAULT, MUSIC_VOLUME = "crypto", 0.24
+
+
+def music_of(music: str) -> str:
+    return music if music in MUSIC else MUSIC_DEFAULT
+
+
+def music_volume(music: str) -> float:
+    return round(min(0.4, MUSIC_VOLUME * 10 ** ((MUSIC[MUSIC_DEFAULT][2] - MUSIC[music_of(music)][2]) / 20)), 3)
+
+
+def music_credit(music: str) -> str:
+    return "“%s” Kevin MacLeod (incompetech.com)" % MUSIC[music_of(music)][0]
+
+
 VOLUME = {"impact-bass-1": (2.0, .34), "impact-bass-2": (1.8, .3), "whoosh-cinematic": (2.2, .22), "key-press": (.3, .5), "pop": (.7, .4), "sparkle": (1.6, .22)}
 
 
-def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows: List[Dict], folder: Path) -> Dict:
+def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows: List[Dict], folder: Path, music: str = MUSIC_DEFAULT) -> Dict:
     """프로젝트 폴더를 만들고 요약을 돌려준다."""
+    music = music_of(music)
+    music_len = MUSIC[music][1]
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "img").mkdir(parents=True)
@@ -584,7 +607,7 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
     for k, c in enumerate(cut_list):
         end = cut_list[k + 1]["s"] if k + 1 < len(cut_list) else length
         body.append('<div id="cr%d" class="clip credit" data-start="%s" data-duration="%s" data-track-index="7">%s</div>' % (k, r(c["s"]), r(end - c["s"]), escape(" · ".join(([("录像 " if c.get("clip") else "图源 ") + c["site"]] if c["site"] else []) + ["AI 配音"]))))
-    body.append('<div id="music" class="clip credit low" data-start="%s" data-duration="5.5" data-track-index="8">音乐 “Crypto” Kevin MacLeod (incompetech.com) CC BY 4.0</div>' % r(length - 6))
+    body.append('<div id="music" class="clip credit low" data-start="%s" data-duration="5.5" data-track-index="8">音乐 %s CC BY 4.0</div>' % (r(length - 6), escape(music_credit(music))))
     audio = []
     for k, v in enumerate(v for s in scenes for v in s["voice"]):
         shutil.copy(v["file"], folder / "a" / ("v%d.wav" % k))
@@ -594,12 +617,12 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
         long, vol = VOLUME[name]
         audio.append('<audio id="fx%d" src="a/%s.mp3" data-start="%s" data-duration="%s" data-volume="%s" data-track-index="%d"></audio>' % (k, name, r(max(t, 0)), min(long, round(length - t, 2)), vol, 20 + k % 2))
         shutil.copy(config.FILM_ASSETS / "sounds" / (name + ".mp3"), folder / "a" / (name + ".mp3"))
-    shutil.copy(config.FILM_ASSETS / "Crypto_KevinMacLeod.mp3", folder / "a" / "music.mp3")
+    shutil.copy(config.FILM_ASSETS / "music" / (music + ".mp3"), folder / "a" / "music.mp3")
     shutil.copy(config.FILM_ASSETS / "gsap.min.js", folder / "a" / "gsap.min.js")
-    skip, at, k = max(min(30.0, MUSIC_LEN - length), 0.0), 0.0, 0
+    skip, at, k = max(min(30.0, music_len - length), 0.0), 0.0, 0
     while at < length - 0.5:  # 음악보다 긴 영상은 이어서 다시 튼다
-        take = min(MUSIC_LEN - skip, length - at)
-        audio.append('<audio id="bgm%d" src="a/music.mp3" data-start="%s" data-duration="%s" data-media-start="%s" data-volume="0.24" data-fade-in="0.4" data-fade-out="1.2" data-track-index="%d"></audio>' % (k, r(at), r(take), r(skip), 11 + k % 2))
+        take = min(music_len - skip, length - at)
+        audio.append('<audio id="bgm%d" src="a/music.mp3" data-start="%s" data-duration="%s" data-media-start="%s" data-volume="%s" data-fade-in="0.4" data-fade-out="1.2" data-track-index="%d"></audio>' % (k, r(at), r(take), r(skip), music_volume(music), 11 + k % 2))
         at, skip, k = at + take, 0.0, k + 1
     film = {"D": length, "cuts": [{k: v for k, v in c.items() if k not in ("zmax", "site", "clip")} for c in cut_list], "hits": [[round(t, 3), w] for t, w, _ in sorted(events) if w >= 0.35]}
     (folder / "style.css").write_text((RUNTIME / "style.css").read_text(encoding="utf-8"), encoding="utf-8")
@@ -620,6 +643,6 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
     (folder / "index.html").write_text(html, encoding="utf-8")
     (folder / "package.json").write_text('{"name": "film", "private": true, "type": "module"}\n', encoding="utf-8")
     (folder / "meta.json").write_text(json.dumps({"id": "film", "name": "film"}), encoding="utf-8")
-    return {"length": length, "cuts": cut_list, "marks": len(marks), "cards": [s["d"]["card"]["type"] for s in scenes], "sounds": sounds,
+    return {"length": length, "music": music, "cuts": cut_list, "marks": len(marks), "cards": [s["d"]["card"]["type"] for s in scenes], "sounds": sounds,
             "lines": [[round(a, 2), round(b, 2), c["show"]] for s in scenes for c, a, b in s["clock"].parts],
             "shots": [{"no": s["no"], "start": round(s["start"], 2), "end": round(s["end"], 2)} for s in scenes]}

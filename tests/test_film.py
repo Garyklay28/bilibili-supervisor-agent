@@ -253,7 +253,9 @@ def test_a_folder_with_everything_comes_out(tmp_path, monkeypatch):
     (assets / "sounds").mkdir(parents=True), (mat / "img").mkdir(parents=True)
     for n in fp.VOLUME:
         (assets / "sounds" / (n + ".mp3")).write_bytes(b"x")
-    (assets / "Crypto_KevinMacLeod.mp3").write_bytes(b"x"), (assets / "gsap.min.js").write_text("//")
+    (assets / "music").mkdir(), (assets / "gsap.min.js").write_text("//")
+    for m in fp.MUSIC:
+        (assets / "music" / (m + ".mp3")).write_bytes(m.encode())
     for i in IMAGES:
         Image.new("RGB", (2048, 1152), (80, 90, 100)).save(mat / "img" / (i + ".jpg"))
     (mat / "material.json").write_text(json.dumps({"shots": [{"no": n, "picks": p} for n, p in PICKS.items()], "images": list(IMAGES.values())}))
@@ -268,6 +270,14 @@ def test_a_folder_with_everything_comes_out(tmp_path, monkeypatch):
     assert all(c["s"] <= made["length"] for c in made["cuts"]) and [c["s"] for c in made["cuts"]] == sorted(c["s"] for c in made["cuts"])
     for name in {c["img"] for c in made["cuts"]}:
         assert (tmp_path / "out" / "project" / "img" / name).exists()
+    assert made["music"] == "crypto" and (tmp_path / "out" / "project" / "a" / "music.mp3").read_bytes() == b"crypto" and 'data-volume="0.24"' in html
+
+    # 2026-12-15 사용자: 창작자가 고른 곡을 쓰고, 소리 크기를 맞추고, 곡 이름을 적는다
+    made = film_maker.make(ws, None, {"shots": SHOTS}, mat, tmp_path / "loud", given=good(), music="volatile")
+    html = (tmp_path / "loud" / "project" / "index.html").read_text()
+    assert made["music"] == "volatile" and (tmp_path / "loud" / "project" / "a" / "music.mp3").read_bytes() == b"volatile"
+    assert "Volatile Reaction" in html and "Crypto" not in html and 'data-volume="%s"' % fp.music_volume("volatile") in html
+    assert fp.music_volume("volatile") < 0.1 < 0.24 < fp.music_volume("investigations") <= 0.4
 
 
 def test_recordings_are_looked_for_after_the_cards_and_only_once(tmp_path, monkeypatch):
@@ -307,3 +317,10 @@ def test_the_director_sees_the_pictures_and_gets_one_chance_to_fix(tmp_path, mon
     assert len([c for c in seen["first"] if c["type"] == "image"]) == 2 and "1024×576" in json.dumps(seen["first"], ensure_ascii=False)
     assert "9999" in seen["told"] and seen["ok"] is None and "{{CARDS}}" not in seen["system"] and "求关注" in seen["system"]
     assert raw == good() and rows[1]["card"]["type"] == "并列"
+
+
+def test_unknown_music_falls_back_and_credits_name_the_track():
+    from bili_agent import site_film
+    assert fp.music_of("nope") == "crypto" and fp.music_volume("nope") == 0.24
+    assert "“Heroic Age” Kevin MacLeod (incompetech.com)，CC BY 4.0" in site_film.credits([], [], "heroic")
+    assert "“Crypto” Kevin MacLeod" in site_film.credits([])

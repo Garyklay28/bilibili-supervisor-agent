@@ -483,6 +483,16 @@ def test_music_library_is_an_asset_source_not_a_shot_source():
     assert "H3" in {w["code"] for w in ps.check_shots(bad(lambda p: p["shots"][0].update(source="音乐/音效库")))["warnings"]}
 
 
+
+def test_the_writer_hands_over_a_cover_prompt():
+    # 2026-12-15 사용자: 封面 설명 말고 창작자가 복사해서 생图 모델에 넣을 提示词 를 준다
+    tb = w5.PLAN_PROPS["thumbnail_brief"]
+    assert "image_prompt_zh" in tb["properties"] and "image_prompt_zh" in tb["required"]
+    plan = copy.deepcopy(GOOD_PLAN)
+    plan["thumbnail_brief"]["image_prompt_zh"] = "角色立绘居中，背景深色，大字「零命也能满分」，16:9横版视频封面，高清"
+    assert "生图提示词：角色立绘居中" in plan_rules.plan_to_markdown(plan)
+    assert "生图提示词" not in plan_rules.plan_to_markdown(GOOD_PLAN)  # 그 전 기획안은 줄이 없다
+
 # ── 2026-12-03 사용자: 内容企划 관점에서 평가 ──────────────────
 def test_evaluator_judges_content_not_shots():
     view = ev.plan_view(GOOD_PLAN)
