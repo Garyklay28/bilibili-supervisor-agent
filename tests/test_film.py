@@ -202,7 +202,20 @@ def test_a_site_logo_is_cut_away_and_the_focus_moves_with_it(tmp_path):
     assert r["focus"][2] == pytest.approx(0.2 / 0.85, abs=0.01)
 
 
-def test_a_recording_plays_for_its_shot_and_names_its_maker(tmp_path):
+def fake_assets(tmp_path):
+    """FILM_ASSETS 대신 쓰는 가짜 효과음·음악 폴더. 진짜 파일은 저장소에 올리지 않으므로, 내려받은 사람도 테스트가 돌게 한다."""
+    assets = tmp_path / "assets"
+    (assets / "sounds").mkdir(parents=True), (assets / "music").mkdir()
+    for n in fp.VOLUME:
+        (assets / "sounds" / (n + ".mp3")).write_bytes(b"x")
+    for m in fp.MUSIC:
+        (assets / "music" / (m + ".mp3")).write_bytes(m.encode())
+    (assets / "gsap.min.js").write_text("//")
+    return assets
+
+
+def test_a_recording_plays_for_its_shot_and_names_its_maker(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FILM_ASSETS", fake_assets(tmp_path))
     (tmp_path / "img").mkdir()
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=60:duration=14", "-pix_fmt", "yuv420p", str(tmp_path / "img" / "r.mp4")], check=True)
     line = {"no": 1, "source": "游戏画面", "line_zh": "臭猿被扛上直升机，柯克支付一万美元，起飞后臭猿苏醒，直升机坠毁，所有人都死在了这里。", "screen_text_zh": "", "visual_zh": "", "start_sec": 0, "end_sec": 9}
@@ -249,13 +262,8 @@ def test_every_card_type_draws():
 
 
 def test_a_folder_with_everything_comes_out(tmp_path, monkeypatch):
-    assets, mat = tmp_path / "assets", tmp_path / "mat"
-    (assets / "sounds").mkdir(parents=True), (mat / "img").mkdir(parents=True)
-    for n in fp.VOLUME:
-        (assets / "sounds" / (n + ".mp3")).write_bytes(b"x")
-    (assets / "music").mkdir(), (assets / "gsap.min.js").write_text("//")
-    for m in fp.MUSIC:
-        (assets / "music" / (m + ".mp3")).write_bytes(m.encode())
+    assets, mat = fake_assets(tmp_path), tmp_path / "mat"
+    (mat / "img").mkdir(parents=True)
     for i in IMAGES:
         Image.new("RGB", (2048, 1152), (80, 90, 100)).save(mat / "img" / (i + ".jpg"))
     (mat / "material.json").write_text(json.dumps({"shots": [{"no": n, "picks": p} for n, p in PICKS.items()], "images": list(IMAGES.values())}))
