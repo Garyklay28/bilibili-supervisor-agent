@@ -6,7 +6,7 @@
 - 담당: 곽우화 (빌리빌리 파트 전체) · 팀 저장소: [game-inspiration-platform](https://github.com/Garyklay28/game-inspiration-platform)
 - 언어: Python 3.10+ (3.12 로 확인) / Claude API (Anthropic 공식 Python SDK, tool use 루프 직접 구현, 모델 `claude-sonnet-5-5`) / 5 기획안 구간만 LangGraph
 
-## 구조: 수직(계층형 Supervisor) + 에이전트 6개 + 사람 승인 + 영상 해부 + 장기 기억
+## 구조: 수직(계층형 Supervisor) + 에이전트 6개 + 사람 승인 + 영상 해부 + 장기 기억 + 자동 영상 3
 
 ```
 팀 총괄 슈퍼바이저 ──BiliTask──▶ 빌리빌리 서브 슈퍼바이저 (Claude)
@@ -21,10 +21,12 @@
                                        └─▶ 8 영상 해부   dissector    고른 게임의 최근 인기 영상 실시간 수집 → 해부 → 做法手册 (5 앞)
                               공유 작업 공간 ──▶ 팀 공용 DB (13장 테이블, platform='bilibili')
                               장기 기억 data/wiki ◀─ 8 做法 共性 · 5 게임 사실 · 7 打回 의견→编辑规范 · 6 复盘经验 ─▶ 5 기획안
+                              자동 영상 (승인된 分镜 → MP4) ─▶ 9 소재 · 10 연출 · 11 녹화 (AI 음성·렌더는 이 컴퓨터, 무료)
+웹사이트(Supabase) ──작업──▶ site-worker 가 같은 슈퍼바이저를 실행 · 7 사람 승인은 사이트 화면 (아래 「웹사이트 작업자」)
 ```
 
 수직 구조를 고른 이유(수평 구조와 비교), 에이전트별 코드·프롬프트·도구·DB 대응표, Aside 데이터 흐름, 가드레일은
-**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (13개, 한국어).
+**[docs/architecture.md](docs/architecture.md)** 에 있습니다. 시스템 프롬프트: **[bili_agent/prompts/](bili_agent/prompts/)** (20개, 한국어).
 
 | 단계 | 코드 | 프롬프트 |
 |---|---|---|
@@ -38,6 +40,9 @@
 | 7 사람 승인 | `w7_human_review.py`, `tools/review_client.py`, [`n8n/`](n8n/) | `w7_editorial.md` (승인은 LLM 없음, 판정 뒤 의견 정리만) |
 | 8 영상 해부 | `w8_dissector.py`, `tools/aside_live.py`, `tools/live_crawl.py`, `tools/playbook.py` | `w8_dissector.md`, `w8_playbook.md` |
 | 장기 기억 | `tools/wiki.py`, `tools/wiki_review.py`, `tools/wiki_lint.py`, [`data/wiki/`](data/wiki/) | — (쌓기·검사는 코드) |
+| 9 소재 (자동 영상) | `w9_material.py`, `tools/web_images.py` | `w9_scout.md`, `w9_picker.md` |
+| 10 연출 (자동 영상) | `w10_director.py`, `tools/film_page.py`, `tools/film_voice.py`, `film_maker.py` | `w10_director.md` |
+| 11 녹화 (자동 영상) | `w11_clips.py`, `tools/clip_source.py` | `w11_scout.md`, `w11_viewer.md`, `w11_finder.md`, `w11_judge.md` |
 
 ## 데이터: Aside 브라우저
 
@@ -115,15 +120,16 @@ python main.py site-worker --once          # 지금 있는 작업 하나만
 
 ### 자동 영상 (自动成片)
 
-分镜 까지 끝난 기획안으로 완성본 MP4 를 만든다. 녹화 없이 웹에서 찾은 그림에 카메라 움직임·카드·자막·AI 음성을 얹는다. 사이트에서 누르면 `site-worker` 가 기획안 작업과 **동시에** 한 편씩 만든다.
+分镜 까지 끝난 기획안으로 완성본 MP4 를 만든다. 웹에서 찾은 그림과 자유 이용(CC BY) 게임 녹화 몇 초에 카메라 움직임·카드·자막·AI 음성을 얹는다. 사이트에서 누르면 `site-worker` 가 기획안 작업과 **동시에** 한 편씩 만든다.
 
 ```
-그림 찾기(9 素材, Claude) → AI 음성(이 컴퓨터) → 연출(10 剪辑, Claude 1회) → 렌더(이 컴퓨터) → 사이트 비공개 저장소
+그림 찾기(9 素材, Claude) → AI 음성(이 컴퓨터) → 연출(10 剪辑, Claude 1회) → 녹화 찾기(11 录像, Claude) → 렌더(이 컴퓨터) → 사이트 비공개 저장소
 ```
 
 ```bash
 python main.py material outputs/report_x.json               # 镜头 마다 그림 찾기 (약 $0.3~0.4, --scan-only 는 무료)
 python main.py film outputs/report_x.json outputs/material/<폴더>   # AI 음성 → 연출(약 $0.1) → film.mp4
+python main.py film … --clips                                       # 자유 이용(CC BY) 녹화도 찾아 섞는다 (Claude 비용 + 내려받기, 사이트는 늘 켬)
 python main.py film … --submission outputs/film/<폴더>/submission.json   # 받아 둔 연출로 다시 만들기 (무료)
 ```
 
@@ -131,7 +137,8 @@ python main.py film … --submission outputs/film/<폴더>/submission.json   # �
 - 사이트 작업은 그림과 연출을 `outputs/site_film/<기획안>/` 에 남긴다. 목소리만 바꿀 때는 Claude 를 부르지 않는다.
 - 사이트 DB 에 `bilibili/web/supabase/004_films.sql` 이 필요하다. 파일은 46MB 로 줄여 올리고(무료 플랜은 파일 하나 50MB) 7일 뒤 작업자가 지운다(`app_settings.film_keep_days`). 원본은 이 컴퓨터에 남는다.
 - 준비물: ffmpeg, Node(`npx hyperframes@0.10.41`), 음성 환경 `~/.venvs/voxcpm`(VoxCPM2, Apple Silicon), `outputs/film_assets/`(목소리 기준 음성·효과음·음악, 저장소에 올리지 않음). 없으면 작업자가 영상 작업만 받지 않는다.
-- 합성 음성이므로 화면에 늘 「AI 配音」, 그림마다 출처, 끝에 음악 출처를 적는다.
+- 녹화는 올린 사람이 CC BY 로 표시한 것만 쓴다(검색 거름과 영상 정보에서 두 번 확인). 쓸 몇 초만 소리 없이 받고, 로그인·나이 확인 영상은 건너뛰며, 막히면 그날은 멈춘다. 못 찾은 镜头 는 그림으로 만든다.
+- 합성 음성이므로 화면에 늘 「AI 配音」, 그림·녹화마다 출처, 끝에 음악 출처를 적는다.
 
 ### 장기 기억 (LLM Wiki)
 
