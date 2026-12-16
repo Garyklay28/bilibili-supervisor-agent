@@ -131,10 +131,11 @@ python main.py material outputs/report_x.json               # 镜头 마다 그�
 python main.py film outputs/report_x.json outputs/material/<폴더>   # AI 음성 → 연출(약 $0.1) → film.mp4
 python main.py film … --clips                                       # 자유 이용(CC BY) 녹화도 찾아 섞는다 (Claude 비용 + 내려받기, 사이트는 늘 켬)
 python main.py film … --submission outputs/film/<폴더>/submission.json   # 받아 둔 연출로 다시 만들기 (무료)
+python main.py film … --style clean                                  # 화면 스타일: neon(기본 B站霓虹)·clean(干净资讯)·variety(综艺花字)
 ```
 
 - 담당이 정하는 것은 "어느 말에 어느 그림·카드를 놓을지"뿐이다. 카메라·전환·자막·효과음·시각은 코드가 만들고, 分镜 에 없는 숫자가 카드에 나오면 돌려보낸다.
-- 사이트 작업은 그림과 연출을 `outputs/site_film/<기획안>/` 에 남긴다. 목소리만 바꿀 때는 Claude 를 부르지 않는다.
+- 사이트 작업은 그림과 연출을 `outputs/site_film/<기획안>/` 에 남긴다. 목소리·음악·화면 스타일만 바꿀 때는 Claude 를 부르지 않는다.
 - 사이트 DB 에 `bilibili/web/supabase/004_films.sql` 이 필요하다. 파일은 46MB 로 줄여 올리고(무료 플랜은 파일 하나 50MB) 7일 뒤 작업자가 지운다(`app_settings.film_keep_days`). 원본은 이 컴퓨터에 남는다.
 - 준비물: ffmpeg, Node(`npx hyperframes@0.10.41`), 음성 환경 `~/.venvs/voxcpm`(VoxCPM2, Apple Silicon), `outputs/film_assets/`(목소리 기준 음성·효과음·음악, 저장소에 올리지 않음). 없으면 작업자가 영상 작업만 받지 않는다.
 - 녹화는 올린 사람이 CC BY 로 표시한 것만 쓴다(검색 거름과 영상 정보에서 두 번 확인). 쓸 몇 초만 소리 없이 받고, 로그인·나이 확인 영상은 건너뛰며, 막히면 그날은 멈춘다. 못 찾은 镜头 는 그림으로 만든다.

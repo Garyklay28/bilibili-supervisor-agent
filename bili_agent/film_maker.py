@@ -21,7 +21,8 @@ def load_material(folder: Path) -> Dict:
 
 
 def make(ws: Workspace, llm, plan: Dict, material_dir: Path, out: Path, voice: str = "", given: Optional[Dict] = None,
-         step: Callable = lambda name, files=(): None, clips: Optional[Callable] = None, music: str = film_page.MUSIC_DEFAULT) -> Dict:
+         step: Callable = lambda name, files=(): None, clips: Optional[Callable] = None, music: str = film_page.MUSIC_DEFAULT,
+         style: str = film_page.STYLE_DEFAULT) -> Dict:
     """out 폴더에 project/(화면) 와 direction.json 을 만든다. given = 이미 있는 제출(다시 묻지 않고 같은 연출로 만들 때).
 
     step(단계, 만들어질 파일들) 은 웹사이트에 어디까지 했는지 알릴 때 쓴다.
@@ -48,7 +49,7 @@ def make(ws: Workspace, llm, plan: Dict, material_dir: Path, out: Path, voice: s
     if clips is not None and "clips" not in material:
         clips(film_page.timeline(shots, direction, rows)[0])
         material = load_material(material_dir)
-    made = film_page.build(plan, material, material_dir / "img", direction, rows, out / "project", music)
+    made = film_page.build(plan, material, material_dir / "img", direction, rows, out / "project", music, style)
     (out / "film.json").write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
     ws.log("film", "page", "%.0f초, 컷 %d개, 효과음 %d개" % (made["length"], len(made["cuts"]), len(made["sounds"])))
     return made

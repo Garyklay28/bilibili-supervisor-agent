@@ -3,7 +3,7 @@
   claim_film → 그림 찾기(Claude) → 배음(이 컴퓨터) → 연출(Claude 1회) → 렌더(이 컴퓨터) → 올리기 → finish_film
 
 - 기획안 작업과 동시에 돈다. 영상끼리는 한 편씩 차례로 만든다(배음·렌더가 이 컴퓨터를 많이 쓴다).
-- 그림과 연출은 outputs/site_film/<기획안>/ 에 남긴다. 목소리만 바꾸거나 뒤에서 실패해 다시 만들 때는 Claude 를 부르지 않는다.
+- 그림과 연출은 outputs/site_film/<기획안>/ 에 남긴다. 목소리·음악·화면 스타일만 바꾸거나 뒤에서 실패해 다시 만들 때는 Claude 를 부르지 않는다.
 - 사이트에는 SITE_FILM_MB 로 줄인 파일을 올리고(무료 플랜 50MB 제한), 원본은 이 컴퓨터에 둔다.
 - 보관 기간이 지난 파일은 여기서 지운다. 언제까지인지는 DB(app_settings.film_keep_days)가 정한다.
 """
@@ -133,7 +133,7 @@ def produce(ws: Workspace, llm, job: Dict, beat: FilmBeat) -> Dict:
     given = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else None
     # 녹화를 못 찾아도 그림만으로 만든다. 한 번 찾은 것은 목소리를 바꿀 때 다시 쓴다
     made = film_maker.make(ws, llm, plan, material_dir, out, job["voice"], given, beat.step, lambda scenes: w11_clips.find(ws, llm, plan, ws.requested_game, material_dir, scenes),
-                           music=job.get("music") or film_page.MUSIC_DEFAULT)
+                           music=job.get("music") or film_page.MUSIC_DEFAULT, style=job.get("style") or film_page.STYLE_DEFAULT)
     if given is None and (out / "submission.json").exists():
         shutil.copy(out / "submission.json", kept)
     beat.step("render")
@@ -250,7 +250,7 @@ def one(db: SiteDB) -> int:
 
 
 def _do(db: SiteDB, job: Dict) -> None:
-    print("\n▶ %s 自动成片 %s %s" % (job["film_id"][:8], job["game_id"], job["voice"]), flush=True)
+    print("\n▶ %s 自动成片 %s %s %s" % (job["film_id"][:8], job["game_id"], job["voice"], job.get("style") or film_page.STYLE_DEFAULT), flush=True)
     t0 = time.time()
     print("■ %s %s (%d초)" % (job["film_id"][:8], run_film(db, job), time.time() - t0), flush=True)
 

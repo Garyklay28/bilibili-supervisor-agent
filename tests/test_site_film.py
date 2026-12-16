@@ -49,8 +49,8 @@ def room(monkeypatch, tmp_path):
                                                           "images": [{"id": "I01", "page_url": "https://gta.wiki/w/House", "page_title": "House"}]}))
         return {}
 
-    def make(ws, llm, plan, material_dir, out, voice, given, step, clips, music="crypto"):
-        log.append(("make", voice, given) + ((music,) if music != "crypto" else ()))
+    def make(ws, llm, plan, material_dir, out, voice, given, step, clips, music="crypto", style="neon"):
+        log.append(("make", voice, given) + ((music,) if music != "crypto" else ()) + ((style,) if style != "neon" else ()))
         step("voice", [material_dir / "material.json", out / "none.wav"])
         out.mkdir(parents=True)
         (out / "project").mkdir()
@@ -195,6 +195,12 @@ def test_long_films_drop_to_720p(monkeypatch, tmp_path):
     assert sf.web_copy(f, 8, tmp_path / "web.mp4")["height"] == 1080 and sf.web_copy(f, 20, tmp_path / "web.mp4")["height"] == 720
     monkeypatch.setattr(config, "SITE_FILM_MB", 4)
     assert sf.web_copy(f, 8, tmp_path / "web.mp4")["file"] == f and len(seen) == 4
+
+
+def test_the_chosen_style_is_passed_on(room):
+    # 2026-12-16 사용자: 成片 전에 화면 스타일을 고른다. 예전 DB(스타일 칸 없음)에서 온 일은 霓虹 (test_a_film_is_uploaded…)
+    assert sf.run_film(FakeDB(), job(style="variety"), lambda: None) == "done"
+    assert room[-1] == ("make", "m-young", None, "variety")
 
 
 def test_the_chosen_music_is_used_and_credited(room):

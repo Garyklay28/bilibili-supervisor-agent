@@ -287,6 +287,12 @@ def test_a_folder_with_everything_comes_out(tmp_path, monkeypatch):
     assert "Volatile Reaction" in html and "Crypto" not in html and 'data-volume="%s"' % fp.music_volume("volatile") in html
     assert fp.music_volume("volatile") < 0.1 < 0.24 < fp.music_volume("investigations") <= 0.4
 
+    # 2026-12-16 사용자: 창작자가 고른 화면 스타일의 겉모습만 덧붙는다. 기본은 霓虹
+    made = film_maker.make(ws, None, {"shots": SHOTS}, mat, tmp_path / "pop", given=good(), style="variety")
+    html = (tmp_path / "pop" / "project" / "index.html").read_text()
+    assert made["style"] == "variety" and fp.css("variety") in html and "综艺花字" in html and not (tmp_path / "pop" / "project" / "style.css").exists()
+    assert "综艺花字" not in (tmp_path / "loud" / "project" / "index.html").read_text()
+
 
 def test_recordings_are_looked_for_after_the_cards_and_only_once(tmp_path, monkeypatch):
     (tmp_path / "material.json").write_text(json.dumps({"shots": [{"no": n, "picks": p} for n, p in PICKS.items()], "images": list(IMAGES.values())}))
@@ -325,6 +331,17 @@ def test_the_director_sees_the_pictures_and_gets_one_chance_to_fix(tmp_path, mon
     assert len([c for c in seen["first"] if c["type"] == "image"]) == 2 and "1024×576" in json.dumps(seen["first"], ensure_ascii=False)
     assert "9999" in seen["told"] and seen["ok"] is None and "{{CARDS}}" not in seen["system"] and "求关注" in seen["system"]
     assert raw == good() and rows[1]["card"]["type"] == "并列"
+
+
+def test_each_style_only_adds_its_own_look():
+    # 2026-12-16 사용자: 成片 전에 화면 스타일을 고른다. 霓虹 은 지금 그대로이고, 나머지는 그 위에 덧붙인다
+    base = fp.css()
+    assert fp.css("neon") == base and fp.css("nope") == base and fp.style_of("nope") == "neon" and "综艺" not in base
+    for style in fp.STYLES[1:]:
+        sheet = fp.css(style)
+        assert sheet.startswith(base) and "#scan { display: none; }" in sheet[len(base):], style
+        assert "transform" not in sheet[len(base):], style  # 카드는 GSAP 이 움직인다. CSS transform 을 걸면 움직임이 깨진다
+    assert fp.css("clean") != fp.css("variety")
 
 
 def test_unknown_music_falls_back_and_credits_name_the_track():

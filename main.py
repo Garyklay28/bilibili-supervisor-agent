@@ -211,6 +211,7 @@ def cmd_film(argv) -> int:
     ap.add_argument("--submission", help="이미 받은 연출 제출 JSON 으로 다시 만든다 (무료)")
     ap.add_argument("--voice", default=config.FILM_VOICE)
     ap.add_argument("--music", default="crypto", help="배경 음악 (film_page.MUSIC 의 이름)")
+    ap.add_argument("--style", default="neon", choices=("neon", "clean", "variety"), help="화면 스타일 (film_page.STYLES)")
     ap.add_argument("--clips", action="store_true", help="자유 이용(CC BY) 녹화를 찾아 그림 사이에 끼운다 (Claude 비용 + 내려받기). 이미 찾은 폴더면 그대로 쓴다")
     ap.add_argument("--no-render", action="store_true", help="화면만 만들고 영상으로 굽지 않는다")
     a = ap.parse_args(argv)
@@ -225,7 +226,7 @@ def cmd_film(argv) -> int:
     out = config.FILM_DIR / ("%s_%s" % (plan.get("plan_id") or Path(a.report).stem, ws.run_id))
     given = json.loads(Path(a.submission).read_text(encoding="utf-8")) if a.submission else None
     made = film_maker.make(ws, None if a.plain or given else LLM(), plan, Path(a.material), out, a.voice, given,
-                           clips=(lambda scenes: w11_clips.find(ws, LLM(), plan, ws.requested_game, Path(a.material), scenes)) if a.clips else None, music=a.music)
+                           clips=(lambda scenes: w11_clips.find(ws, LLM(), plan, ws.requested_game, Path(a.material), scenes)) if a.clips else None, music=a.music, style=a.style)
     for row in ws.trace:
         print("%6.1fs %-16s %-12s %s" % (row["t"], row["agent"], row["event"], row["detail"]))
     u = usage_with_cost(ws)

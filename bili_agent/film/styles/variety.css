@@ -1,0 +1,35 @@
+
+/* ── 风格 综艺花字 (variety): 굵은 테두리 글자, 굵은 테두리와 그림자가 있는 스티커 카드, 둥근 글꼴, 주사선 없음. 웃긴 영상에 어울린다 ──
+   둥근 글꼴은 맥에 딸린 圆体. 없으면 苹方 으로 그린다 */
+@font-face { font-family: "YT"; src: local("STYuanti-SC-Bold"), local("Yuanti SC Bold"), local("PingFangSC-Semibold"); }
+#scan { display: none; }
+#root, .goal .lab small { font-family: "YT", "PF", sans-serif; }
+.veil, .cover .veil { background: rgba(14,8,26,.55); }
+.box h2, .live .box h2 { align-self: center; padding: 6px 40px; border-radius: 999px; color: #ffe14a; background: #1a1020; text-shadow: none; box-shadow: 8px 8px 0 rgba(0,0,0,.45); }
+.pane { border: 6px solid #1a1020; border-radius: 28px; background: #fffdf2; box-shadow: 12px 12px 0 #1a1020; }
+.pane p, .pane b { color: #1a1020; }
+.pane small { color: #7a3cff; }
+.pane .ix { color: #1a1020; }
+.pane.hot { border-color: #1a1020; background: #ffe14a; }
+.pane.bad { border-color: #1a1020; background: #ff7a98; }
+.pane .st, .big { color: #fff; background: #ff4d6d; border-color: #1a1020; box-shadow: 8px 8px 0 #1a1020; }
+.warns svg path { stroke: #1a1020; }
+.huge, .figure, .live .huge, .live .figure { color: #ffe14a; -webkit-text-stroke: 18px #1a1020; paint-order: stroke fill; text-shadow: 0 14px 0 #1a1020; }
+.figure .old { color: #fff; }
+.under, .live .under { color: #fff; -webkit-text-stroke: 8px #1a1020; paint-order: stroke fill; text-shadow: none; }
+.cap p { color: #ffe14a; -webkit-text-stroke: 12px #1a1020; paint-order: stroke fill; text-shadow: 0 7px 0 #1a1020; }
+.cap b { color: #ff6fae; }
+.tag { color: #1a1020; background: #ffe14a; border: 5px solid #1a1020; border-radius: 14px; box-shadow: 6px 6px 0 #1a1020; }
+.brk i { border-color: #ffe14a; }
+.flow svg path, .figure svg path { stroke: #ffe14a; }
+.ask div { border: 6px solid #1a1020; color: #1a1020; background: #ffe14a; box-shadow: 12px 12px 0 #1a1020; }
+.ask div + div { border-color: #1a1020; background: #8fe3ff; }
+.key { border: 6px solid #1a1020; background: #fffdf2; box-shadow: 10px 10px 0 #1a1020; } .key p { color: #1a1020; }
+.tl .seg { background: #ffe14a; } .tl .nd { border-color: #1a1020; background: #fff; } .tl .nd.hot { background: #ffe14a; }
+.tl .nl { -webkit-text-stroke: 7px #1a1020; paint-order: stroke fill; } .tl .nl small { color: #ffe9a0; }
+.tl .ns span { color: #1a1020; background: #ffe14a; border: 4px solid #1a1020; }
+.goal .lab { color: #ffe14a; -webkit-text-stroke: 10px #1a1020; paint-order: stroke fill; } .goal .lab small { color: #8fe3ff; -webkit-text-stroke: 6px #1a1020; }
+.goal .bar { border: 6px solid #1a1020; background: #fff; } .goal .fill { background: #ff6fae; }
+.sum { -webkit-text-stroke: 10px #1a1020; paint-order: stroke fill; } .sum .op { color: #8fe3ff; } .sum .hot { color: #ffe14a; text-shadow: 0 10px 0 #1a1020; }
+.parts > div { border: 5px solid #1a1020; color: #1a1020; background: #8fe3ff; } .parts .hot { color: #1a1020; background: #ffe14a; } .parts .bad, .parts .out { background: #ff7a98; }
+.acts div { -webkit-text-stroke: 8px #1a1020; paint-order: stroke fill; }

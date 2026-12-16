@@ -539,12 +539,27 @@ def music_credit(music: str) -> str:
     return "“%s” Kevin MacLeod (incompetech.com)" % MUSIC[music_of(music)][0]
 
 
+# 화면 스타일. 2026-12-16 사용자: 成片 전에 창작자가 고른다. 카드의 내용과 자리는 같고 겉모습만 바뀐다(연출을 다시 묻지 않는다).
+# neon 은 film/style.css 그대로, 나머지는 film/styles/<id>.css 를 그 뒤에 덧붙인다. 사이트 목록은 src/lib/films.ts 의 STYLES, DB 는 015_film_style.sql 과 같다
+STYLES = ("neon", "clean", "variety")
+STYLE_DEFAULT = "neon"
+
+
+def style_of(style: str) -> str:
+    return style if style in STYLES else STYLE_DEFAULT
+
+
+def css(style: str = STYLE_DEFAULT) -> str:
+    style, base = style_of(style), (RUNTIME / "style.css").read_text(encoding="utf-8")
+    return base if style == STYLE_DEFAULT else base + (RUNTIME / "styles" / (style + ".css")).read_text(encoding="utf-8")
+
+
 VOLUME = {"impact-bass-1": (2.0, .34), "impact-bass-2": (1.8, .3), "whoosh-cinematic": (2.2, .22), "key-press": (.3, .5), "pop": (.7, .4), "sparkle": (1.6, .22)}
 
 
-def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows: List[Dict], folder: Path, music: str = MUSIC_DEFAULT) -> Dict:
+def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows: List[Dict], folder: Path, music: str = MUSIC_DEFAULT, style: str = STYLE_DEFAULT) -> Dict:
     """프로젝트 폴더를 만들고 요약을 돌려준다."""
-    music = music_of(music)
+    music, style = music_of(music), style_of(style)
     music_len = MUSIC[music][1]
     if folder.exists():
         shutil.rmtree(folder)
@@ -625,7 +640,6 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
         audio.append('<audio id="bgm%d" src="a/music.mp3" data-start="%s" data-duration="%s" data-media-start="%s" data-volume="%s" data-fade-in="0.4" data-fade-out="1.2" data-track-index="%d"></audio>' % (k, r(at), r(take), r(skip), music_volume(music), 11 + k % 2))
         at, skip, k = at + take, 0.0, k + 1
     film = {"D": length, "cuts": [{k: v for k, v in c.items() if k not in ("zmax", "site", "clip")} for c in cut_list], "hits": [[round(t, 3), w] for t, w, _ in sorted(events) if w >= 0.35]}
-    (folder / "style.css").write_text((RUNTIME / "style.css").read_text(encoding="utf-8"), encoding="utf-8")
     html = """<!doctype html>
 <html lang="zh"><head><meta charset="UTF-8" /><meta name="viewport" content="width=1920, height=1080" /><script src="a/gsap.min.js"></script>
 <style>
@@ -638,11 +652,10 @@ def build(plan: Dict, material: Dict, img_dir: Path, direction: List[Dict], rows
 </div>
 <script>const FILM = %s;
 %s</script></body></html>
-""" % ((RUNTIME / "style.css").read_text(encoding="utf-8"), r(length), "\n".join(body), "\n".join(audio), json.dumps(film, ensure_ascii=False).replace("</", "<\\/"), (RUNTIME / "runtime.js").read_text(encoding="utf-8"))
-    (folder / "style.css").unlink()
+""" % (css(style), r(length), "\n".join(body), "\n".join(audio), json.dumps(film, ensure_ascii=False).replace("</", "<\\/"), (RUNTIME / "runtime.js").read_text(encoding="utf-8"))
     (folder / "index.html").write_text(html, encoding="utf-8")
     (folder / "package.json").write_text('{"name": "film", "private": true, "type": "module"}\n', encoding="utf-8")
     (folder / "meta.json").write_text(json.dumps({"id": "film", "name": "film"}), encoding="utf-8")
-    return {"length": length, "music": music, "cuts": cut_list, "marks": len(marks), "cards": [s["d"]["card"]["type"] for s in scenes], "sounds": sounds,
+    return {"length": length, "music": music, "style": style, "cuts": cut_list, "marks": len(marks), "cards": [s["d"]["card"]["type"] for s in scenes], "sounds": sounds,
             "lines": [[round(a, 2), round(b, 2), c["show"]] for s in scenes for c, a, b in s["clock"].parts],
             "shots": [{"no": s["no"], "start": round(s["start"], 2), "end": round(s["end"], 2)} for s in scenes]}
